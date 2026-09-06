@@ -1,0 +1,29 @@
+[project]
+name = "epaper-slideshow"
+version = "0.1.0"
+description = "Photo slideshow for the Waveshare 4inch e-Paper (E) panel on a Raspberry Pi"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "pillow>=9.0",
+    # Hardware access: only installable on the Pi, skipped on a dev machine.
+    "spidev>=3.5 ; sys_platform == 'linux'",
+    "gpiozero>=2.0 ; sys_platform == 'linux'",
+    "lgpio>=0.2 ; sys_platform == 'linux'",
+]
+
+[project.scripts]
+epd-slideshow = "epaper_slideshow.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=7.0"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/epaper_slideshow", "src/waveshare_epd"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+dist/
+# Your own photos; the folder itself is kept by photos/README.txt
+photos/*
+!photos/README.txt
