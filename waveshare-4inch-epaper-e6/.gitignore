@@ -3,6 +3,8 @@ __pycache__/
 .venv/
 .pytest_cache/
 dist/
+# Interval/shuffle chosen in the web UI
+slideshow-settings.json
 # Your own photos; the folder itself is kept by photos/README.txt
 photos/*
 !photos/README.txt

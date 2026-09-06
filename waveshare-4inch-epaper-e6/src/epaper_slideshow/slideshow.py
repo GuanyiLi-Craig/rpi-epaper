@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import logging
 import random
-import time
+import threading
 from pathlib import Path
 
-from epaper_slideshow.images import fit_to_panel, list_images
+from epaper_slideshow.images import list_images, prepare_for_panel
 
 logger = logging.getLogger(__name__)
 
@@ -21,17 +21,75 @@ class Slideshow:
         folder: Path,
         interval: float = 600.0,
         shuffle: bool = False,
-        sleep=time.sleep,
+        sleep=None,
     ) -> None:
         self.panel = panel
         self.folder = Path(folder)
         self.interval = interval
         self.shuffle = shuffle
-        self._sleep = sleep
+        self.current: Path | None = None
+        # A refresh takes the best part of a minute, so the web UI disables its
+        # controls while one is running; `revision` lets it tell a finished
+        # refresh from one that has not started yet.
+        self.busy = False
+        self.revision = 0
+        self._pending: Path | None = None
+        self._wake = threading.Event()
+        self._sleep = sleep if sleep is not None else self._wait
+
+    def _wait(self, seconds: float) -> None:
+        """Sleep, but return early once `skip` is called.
+
+        The web UI changes the interval and jumps to the next photo while a
+        wait is already running; without this a change made a minute into a
+        ten-minute wait would not be seen for another nine.
+        """
+        if self._wake.wait(seconds):
+            self._wake.clear()
+
+    def skip(self) -> None:
+        """Cut the current wait short, so the next image is shown now."""
+        self._wake.set()
+
+    def request(self, path: Path) -> None:
+        """Show `path` next, ahead of whatever the order would have chosen."""
+        self._pending = Path(path)
+        self.skip()
+
+    def _take_pending(self) -> Path | None:
+        """The requested photo, if there is one, clearing the request."""
+        pending, self._pending = self._pending, None
+        return pending
 
     def show(self, path: Path) -> None:
         logger.info("Displaying %s", path)
-        self.panel.show(fit_to_panel(path, self.panel.width, self.panel.height))
+        self.busy = True
+        try:
+            self.panel.show(prepare_for_panel(path, self.panel.width, self.panel.height))
+            self.current = path
+        finally:
+            self.busy = False
+            self.revision += 1
+
+    def _display(self, path: Path) -> bool:
+        """Show `path`, logging and swallowing anything unreadable."""
+        try:
+            self.show(path)
+        except (OSError, ValueError) as error:
+            logger.error("Skipping %s: %s", path, error)
+            return False
+        return True
+
+    def _hold(self) -> None:
+        """Wait out the interval, letting a photo picked in the web UI jump the
+        queue. The normal order resumes from where it left off afterwards."""
+        self._sleep(self.interval)
+        while True:
+            requested = self._take_pending()
+            if requested is None:
+                return
+            if self._display(requested):
+                self._sleep(self.interval)
 
     def run_once(self) -> int:
         """Show every image in the folder once. Returns the number displayed."""
@@ -40,6 +98,7 @@ class Slideshow:
         images = list_images(self.folder)
         if not images:
             logger.warning("No images in %s, waiting %.0fs", self.folder, self.interval)
+            self.current = None
             self._sleep(self.interval)
             return 0
         if self.shuffle:
@@ -47,18 +106,15 @@ class Slideshow:
 
         shown = 0
         for position, path in enumerate(images):
-            try:
-                self.show(path)
-            except (OSError, ValueError) as error:
-                logger.error("Skipping %s: %s", path, error)
+            if not self._display(self._take_pending() or path):
                 continue
             shown += 1
             if position < len(images) - 1:
-                self._sleep(self.interval)
+                self._hold()
         return shown
 
     def run_forever(self) -> None:
         while True:
             shown = self.run_once()
             if shown:
-                self._sleep(self.interval)
+                self._hold()

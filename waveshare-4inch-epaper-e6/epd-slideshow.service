@@ -1,6 +1,6 @@
 # Run the e-Paper slideshow at boot.
 #
-#   cd raspberry_pi && uv sync          # creates .venv the unit below uses
+#   uv sync                             # creates .venv the unit below uses
 #   sudo cp epd-slideshow.service /etc/systemd/system/
 #   sudo systemctl daemon-reload
 #   sudo systemctl enable --now epd-slideshow
@@ -14,9 +14,9 @@ After=multi-user.target
 [Service]
 Type=simple
 User=pi
-WorkingDirectory=/home/pi/4inch_e-Paper_E/raspberry_pi
+WorkingDirectory=/home/pi/rpi-epaper/waveshare-4inch-epaper-e6
 # The venv's entry point, so uv is not needed at runtime.
-ExecStart=/home/pi/4inch_e-Paper_E/raspberry_pi/.venv/bin/epd-slideshow --interval 600
+ExecStart=/home/pi/rpi-epaper/waveshare-4inch-epaper-e6/.venv/bin/epd-slideshow --interval 600
 Restart=on-failure
 RestartSec=30
 

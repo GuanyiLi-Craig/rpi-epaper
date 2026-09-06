@@ -39,3 +39,29 @@ def test_aspect_ratio_is_preserved():
     assert frame.getpixel((200, 300)) == (255, 0, 0)
     assert frame.getpixel((5, 300)) == (255, 255, 255)
     assert frame.getpixel((395, 300)) == (255, 255, 255)
+
+
+def test_quantize_uses_only_the_panels_six_inks():
+    from epaper_slideshow.images import PANEL_COLOURS, quantize_to_panel
+
+    noisy = Image.new("RGB", (60, 60), (120, 140, 90))
+    assert set(quantize_to_panel(noisy).get_flattened_data()) <= set(PANEL_COLOURS)
+
+
+def test_prepare_returns_a_panel_sized_frame():
+    from epaper_slideshow.images import prepare_for_panel
+
+    frame = prepare_for_panel(Image.new("RGB", (1600, 1200), "olive"), 400, 600)
+    assert frame.size == (400, 600)
+    assert frame.mode == "RGB"
+
+
+def test_enhancement_pushes_a_washed_out_photo_apart():
+    from epaper_slideshow.images import enhance_for_epaper
+
+    # A low-contrast gradient should end up using far more of the range, or the
+    # panel's six inks would dither it into a flat grey smudge.
+    washed = Image.linear_gradient("L").point(lambda v: 110 + v // 8).convert("RGB")
+    before = washed.convert("L").getextrema()
+    after = enhance_for_epaper(washed).convert("L").getextrema()
+    assert (after[1] - after[0]) > (before[1] - before[0]) * 2

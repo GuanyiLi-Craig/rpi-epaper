@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from PIL import Image
 
@@ -52,3 +53,28 @@ class EPaperPanel:
             self._module.epdconfig.module_exit(cleanup=True)
         except Exception as error:  # already asleep: SPI is closed, pins may be too
             logger.debug("panel cleanup: %s", error)
+
+
+class PreviewPanel:
+    """A stand-in panel that writes each frame to a PNG file.
+
+    For working on the web UI on a laptop, where there is no SPI bus: the
+    slideshow drives it exactly as it drives the real thing.
+    """
+
+    width = 400
+    height = 600
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def show(self, image: Image.Image) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        image.save(self.path)
+        logger.info("Preview written to %s", self.path)
+
+    def clear(self) -> None:
+        Image.new("RGB", (self.width, self.height), (255, 255, 255)).save(self.path)
+
+    def close(self) -> None:
+        pass

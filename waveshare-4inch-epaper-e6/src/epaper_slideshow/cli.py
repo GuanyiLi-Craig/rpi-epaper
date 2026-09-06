@@ -1,14 +1,18 @@
-"""Command line entry point: `epd-slideshow`."""
+"""Command line entry points: `epd-slideshow` and `epd-web`."""
 
 from __future__ import annotations
 
 import argparse
 import logging
+import threading
 from pathlib import Path
 
+from epaper_slideshow.settings import Settings, clamp_interval
 from epaper_slideshow.slideshow import Slideshow
 
-DEFAULT_PHOTO_DIR = Path(__file__).resolve().parents[2] / "photos"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_PHOTO_DIR = _REPO_ROOT / "photos"
+DEFAULT_SETTINGS = _REPO_ROOT / "slideshow-settings.json"
 
 logger = logging.getLogger(__name__)
 
@@ -75,5 +79,98 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if args.clear_on_exit:
             panel.clear()
+        panel.close()
+    return 0
+
+
+def build_web_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="epd-web",
+        description=(
+            "Run the slideshow and a web UI for uploading photos and "
+            "changing how long each one is shown."
+        ),
+    )
+    parser.add_argument(
+        "--dir",
+        type=Path,
+        default=DEFAULT_PHOTO_DIR,
+        help="folder of images to cycle through (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--host",
+        default="0.0.0.0",
+        help="address to listen on; 127.0.0.1 for this Pi only (default: %(default)s)",
+    )
+    parser.add_argument("--port", type=int, default=8080, help="(default: %(default)s)")
+    parser.add_argument(
+        "--settings",
+        type=Path,
+        default=DEFAULT_SETTINGS,
+        help="where the interval and shuffle flag are saved (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--interval",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="starting interval, used only when there are no saved settings",
+    )
+    parser.add_argument(
+        "--preview",
+        type=Path,
+        default=None,
+        metavar="PNG",
+        help="write frames to this file instead of the panel, for development",
+    )
+    parser.add_argument(
+        "--verbose", action="store_true", help="log the driver's debug output too"
+    )
+    return parser
+
+
+def web_main(argv: list[str] | None = None) -> int:
+    args = build_web_parser().parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+
+    folder = args.dir.expanduser().resolve()
+    if not folder.is_dir():
+        logger.error("Not a folder: %s", folder)
+        return 1
+
+    settings_path = args.settings.expanduser()
+    settings = Settings.load(settings_path)
+    if args.interval is not None and not settings_path.exists():
+        settings.interval = args.interval
+    settings.interval = clamp_interval(settings.interval)
+
+    if args.preview:
+        from epaper_slideshow.panel import PreviewPanel
+
+        panel = PreviewPanel(args.preview.expanduser())
+    else:
+        from epaper_slideshow.panel import EPaperPanel
+
+        panel = EPaperPanel()
+
+    slideshow = Slideshow(
+        panel, folder, interval=settings.interval, shuffle=settings.shuffle
+    )
+    # A daemon thread: the panel holds its last image with no power, so there is
+    # nothing to tidy up when the server is stopped.
+    threading.Thread(target=slideshow.run_forever, daemon=True).start()
+
+    from epaper_slideshow.web import create_app
+
+    app = create_app(slideshow, settings_path)
+    logger.info("Web UI on http://%s:%s", args.host, args.port)
+    try:
+        app.run(host=args.host, port=args.port, threaded=True)
+    except KeyboardInterrupt:
+        logger.info("Stopping")
+    finally:
         panel.close()
     return 0

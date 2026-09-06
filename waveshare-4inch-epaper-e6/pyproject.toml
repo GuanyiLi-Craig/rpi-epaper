@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
     "pillow>=9.0",
+    "flask>=3.0",
     # Hardware access: only installable on the Pi, skipped on a dev machine.
     "spidev>=3.5 ; sys_platform == 'linux'",
     "gpiozero>=2.0 ; sys_platform == 'linux'",
@@ -14,6 +15,7 @@ dependencies = [
 
 [project.scripts]
 epd-slideshow = "epaper_slideshow.cli:main"
+epd-web = "epaper_slideshow.cli:web_main"
 
 [dependency-groups]
 dev = ["pytest>=7.0"]

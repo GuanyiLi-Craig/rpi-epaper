@@ -1,0 +1,29 @@
+# Run the slideshow *and* its web UI at boot, so photos can be uploaded and
+# the interval changed from a browser on the same network.
+#
+#   uv sync                             # creates .venv the unit below uses
+#   sudo cp epd-web.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now epd-web
+#   journalctl -u epd-web -f
+#
+# Then open http://<pi-address>:8080/. Run this *or* epd-slideshow, not both:
+# two processes cannot drive the same SPI panel.
+#
+# Adjust User= and the paths if the repo is not in /home/pi.
+[Unit]
+Description=4inch e-Paper (E) photo slideshow with web UI
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/rpi-epaper/waveshare-4inch-epaper-e6
+# The venv's entry point, so uv is not needed at runtime.
+ExecStart=/home/pi/rpi-epaper/waveshare-4inch-epaper-e6/.venv/bin/epd-web --host 0.0.0.0 --port 8080
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
