@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import random
 import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -40,6 +41,9 @@ class Slideshow:
         # refresh from one that has not started yet.
         self.busy = False
         self.revision = 0
+        # When the current wait is due to end, so the web UI can count down to
+        # the next photo. None whenever nothing is waiting.
+        self.waiting_until: float | None = None
         self._pending: Path | None = None
         self._wake = threading.Event()
         self._sleep = sleep if sleep is not None else self._wait
@@ -51,8 +55,18 @@ class Slideshow:
         wait is already running; without this a change made a minute into a
         ten-minute wait would not be seen for another nine.
         """
-        if self._wake.wait(seconds):
-            self._wake.clear()
+        self.waiting_until = time.monotonic() + seconds
+        try:
+            if self._wake.wait(seconds):
+                self._wake.clear()
+        finally:
+            self.waiting_until = None
+
+    @property
+    def seconds_remaining(self) -> float | None:
+        """How long until the next photo, or None if nothing is waiting."""
+        due = self.waiting_until
+        return max(0.0, due - time.monotonic()) if due is not None else None
 
     def skip(self) -> None:
         """Cut the current wait short, so the next image is shown now."""

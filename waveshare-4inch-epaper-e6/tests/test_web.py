@@ -8,6 +8,7 @@ from PIL import Image
 from epaper_slideshow.adjustments import MAX_ZOOM, AdjustmentStore, Adjustments
 from epaper_slideshow.settings import MIN_INTERVAL, Settings
 from epaper_slideshow.slideshow import Slideshow
+from conftest import make_photo
 from epaper_slideshow.web import create_app
 
 
@@ -37,13 +38,8 @@ def upload_bytes(size=(100, 100), fmt="PNG"):
 
 def photo_bytes(size=(400, 300), fmt="JPEG"):
     """Something with the colour count of an actual photograph."""
-    channels = [
-        Image.linear_gradient("L").resize(size),
-        Image.radial_gradient("L").resize(size),
-        Image.linear_gradient("L").rotate(90, expand=True).resize(size),
-    ]
     buffer = io.BytesIO()
-    Image.merge("RGB", channels).save(buffer, fmt, quality=95)
+    make_photo(size).save(buffer, fmt, quality=95)
     return buffer.getvalue()
 
 
@@ -311,3 +307,58 @@ def test_deleting_a_photo_forgets_its_settings(client, show, photos):
     show.adjustments.set("a_portrait.png", Adjustments(zoom=2.0))
     client.post("/delete/a_portrait.png")
     assert AdjustmentStore(photos).get("a_portrait.png") == Adjustments()
+
+
+def test_status_counts_down_to_the_next_photo(client, show):
+    # Nothing is waiting in the tests' fake clock, so there is no countdown.
+    assert client.get("/api/status").get_json()["next_in"] is None
+    show.waiting_until = __import__("time").monotonic() + 42
+    assert client.get("/api/status").get_json()["next_in"] == 42
+
+
+def test_status_lists_which_photos_have_their_own_settings(client, show):
+    assert client.get("/api/status").get_json()["adjusted"] == []
+    show.adjustments.set("a_portrait.png", Adjustments(zoom=2.0))
+    assert client.get("/api/status").get_json()["adjusted"] == ["a_portrait.png"]
+
+
+def test_the_grid_marks_the_current_and_the_adjusted(client, show, photos):
+    show.show(photos / "a_portrait.png")
+    show.adjustments.set("b_landscape.jpg", Adjustments(zoom=2.0))
+    page = client.get("/").get_data(as_text=True)
+    assert "On screen" in page
+    assert "Adjusted" in page
+
+
+def test_raw_preview_is_the_untouched_photo(client, photograph):
+    from epaper_slideshow.images import PANEL_COLOURS
+
+    # The telling case: dithered it becomes six inks, untouched it keeps its
+    # in-between tones, which is what makes the comparison worth showing.
+    with Image.open(io.BytesIO(client.get(f"/preview/{photograph}").data)) as shown:
+        assert set(shown.convert("RGB").get_flattened_data()) <= set(PANEL_COLOURS)
+    with Image.open(io.BytesIO(client.get(f"/preview/{photograph}?raw=1").data)) as raw:
+        assert not set(raw.convert("RGB").get_flattened_data()) <= set(PANEL_COLOURS)
+
+
+def test_raw_preview_still_honours_the_framing(client, photograph):
+    # Comparing before and after is only useful if both are framed the same.
+    filled = client.get(f"/preview/{photograph}?raw=1&fit=cover&zoom=2").data
+    fitted = client.get(f"/preview/{photograph}?raw=1").data
+    assert filled != fitted
+
+
+def test_the_editor_links_to_the_neighbouring_photos(client):
+    page = client.get("/edit/a_portrait.png").get_data(as_text=True)
+    assert "/edit/b_landscape.jpg" in page
+    assert "1 of 2" in page
+
+
+def test_a_lone_photo_has_no_neighbours_to_page_to(client, tmp_path, panel):
+    only = tmp_path / "only"
+    only.mkdir()
+    Image.new("RGB", (100, 100), "red").save(only / "one.png")
+    app = create_app(Slideshow(panel, only, sleep=lambda _s: None), tmp_path / "s.json")
+    page = app.test_client().get("/edit/one.png").get_data(as_text=True)
+    assert "1 of 1" in page
+    assert "Previous photo" not in page

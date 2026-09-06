@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps
 
-from epaper_slideshow.adjustments import Adjustments
+from epaper_slideshow.adjustments import SOURCE_MODE, Adjustments
 
 IMAGE_EXTENSIONS = (".bmp", ".jpg", ".jpeg", ".png", ".gif", ".webp")
 
@@ -158,6 +158,8 @@ def dither_to_panel(image: Image.Image, mode: str = "diffusion") -> Image.Image:
     palette colours, so it passes this through untouched.
     """
     image = image.convert("RGB")
+    if mode == SOURCE_MODE:
+        return image
     if mode == "diffusion":
         reduced = image.quantize(palette=panel_palette(), dither=Image.Dither.FLOYDSTEINBERG)
     elif mode == "ordered":

@@ -1,51 +1,83 @@
-<!doctype html>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ name }} — e-Paper slideshow</title>
-<style>
-  :root { color-scheme: light dark; --line: #8883; }
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; padding: 1.5rem;
-         max-width: 60rem; }
-  h1 { font-size: 1.2rem; margin: 0 0 .25rem; word-break: break-all; }
-  a { color: inherit; }
-  .sub { opacity: .7; margin: 0 0 1.25rem; }
-  .layout { display: grid; gap: 1.5rem; grid-template-columns: 400px 1fr;
-            align-items: start; }
-  @media (max-width: 780px) { .layout { grid-template-columns: 1fr; } }
-  .stage { position: sticky; top: 1.5rem; }
-  .stage img { width: 100%; max-width: 400px; aspect-ratio: 2/3;
-               background: #8881; border: 1px solid var(--line);
-               border-radius: 4px; image-rendering: pixelated; }
-  .stage.working img { opacity: .5; }
-  fieldset { border: 1px solid var(--line); border-radius: 8px;
-             padding: .75rem 1rem 1rem; margin: 0 0 1rem; }
-  legend { font-size: .85rem; text-transform: uppercase; letter-spacing: .05em;
-           opacity: .7; }
-  .row { display: grid; grid-template-columns: 7.5rem 1fr 3rem; gap: .5rem;
-         align-items: center; margin: .4rem 0; }
-  .row output { font-variant-numeric: tabular-nums; text-align: right;
-                opacity: .8; font-size: .85rem; }
-  input[type=range] { width: 100%; }
-  .choices { display: flex; flex-wrap: wrap; gap: .35rem; }
-  .choices label { border: 1px solid var(--line); border-radius: 6px;
-                   padding: .25rem .6rem; cursor: pointer; font-size: .9rem; }
-  .choices input { position: absolute; opacity: 0; pointer-events: none; }
-  .choices label:has(input:checked) { background: #3b82f633;
-                                      border-color: #3b82f6; }
-  button { font: inherit; padding: .45rem 1rem; border-radius: 6px;
-           border: 1px solid var(--line); background: #8881; cursor: pointer; }
-  button.primary { background: #3b82f633; border-color: #3b82f6; }
-  button:disabled { opacity: .45; cursor: not-allowed; }
-  .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
-  .flash { padding: .5rem .75rem; border-radius: 6px; margin-bottom: .75rem; }
-  .flash.ok { background: #16a34a22; } .flash.error { background: #dc262622; }
-  .hint { font-size: .85rem; opacity: .7; margin: .5rem 0 0; }
-</style>
+{% extends "base.html" %}
+{% block title %}{{ name }} — e-Paper slideshow{% endblock %}
 
-<p class="sub" style="margin-bottom:.5rem"><a href="{{ url_for('index') }}">&larr; All photos</a></p>
-<h1>{{ name }}</h1>
-<p class="sub">The preview is dithered to the panel's six inks, so it shows what
-  the display will actually do with this photo.</p>
+{% block head %}
+<style>
+  .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+            margin: .25rem 0 .9rem; }
+  .title { font-size: 1.15rem; margin: 0 0 .2rem; overflow-wrap: anywhere; }
+  .crumbs .count { color: var(--muted); font-size: .85rem; }
+  .crumbs .spacer { flex: 1 1 auto; }
+  .pager { display: flex; align-items: center; gap: .3rem; flex: none; }
+
+  .layout { display: grid; gap: 1.1rem;
+            grid-template-columns: minmax(0, 400px) minmax(0, 1fr);
+            align-items: start; }
+  @media (max-width: 860px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+
+  .stage { position: sticky; top: .75rem; }
+  .viewer { position: relative; max-width: 400px; border: 1px solid var(--line);
+            border-radius: var(--radius); overflow: hidden;
+            background: var(--sunken); }
+  .viewer img { display: block; width: 100%; aspect-ratio: 2/3;
+                image-rendering: pixelated; }
+  .viewer img.result { position: relative; z-index: 1; }
+  .viewer img.original { position: absolute; inset: 0; z-index: 0; }
+  .viewer.working { opacity: .55; }
+  .stage figcaption { display: flex; align-items: center; gap: .5rem;
+                      margin-top: .5rem; font-size: .85rem; color: var(--muted); }
+
+  fieldset { border: 1px solid var(--line); border-radius: var(--radius-lg);
+             background: var(--surface); padding: .8rem 1rem 1rem;
+             margin: 0 0 .9rem; }
+  legend { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em;
+           color: var(--muted); font-weight: 600; padding: 0 .35rem; }
+
+  .slider { display: grid; grid-template-columns: 6.5rem minmax(0,1fr) 2.6rem;
+            gap: .55rem; align-items: center; margin: .45rem 0; }
+  .slider label { font-size: .9rem; }
+  .slider output { font-variant-numeric: tabular-nums; text-align: right;
+                   font-size: .82rem; color: var(--muted); }
+  .slider.inactive { opacity: .4; }
+
+  .hint { font-size: .82rem; color: var(--muted); margin: .55rem 0 0; }
+  .check { display: flex; align-items: center; gap: .45rem; font-size: .9rem;
+           margin-bottom: .5rem; }
+
+  /* Save is always within reach, however far down the controls you have scrolled. */
+  .actionbar { position: sticky; bottom: 0; z-index: 5; margin-top: 1rem;
+               display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+               padding: .7rem .9rem; background: var(--surface);
+               border: 1px solid var(--line); border-radius: var(--radius-lg);
+               box-shadow: var(--shadow); }
+  .actionbar .spacer { flex: 1 1 auto; }
+  .dirty { font-size: .82rem; color: var(--muted); }
+  .dirty[hidden] { display: none; }
+</style>
+{% endblock %}
+
+{% block body %}
+<nav class="crumbs">
+  <a class="btn quiet" href="{{ url_for('index') }}">&larr; All photos</a>
+  <span class="spacer"></span>
+  <span class="pager">
+    {% if previous %}
+      <a class="btn quiet" href="{{ url_for('edit', name=previous) }}"
+         title="{{ previous }}" aria-label="Previous photo">&lsaquo;</a>
+    {% endif %}
+    <span class="count">{{ position }} of {{ total }}</span>
+    {% if following %}
+      <a class="btn quiet" href="{{ url_for('edit', name=following) }}"
+         title="{{ following }}" aria-label="Next photo">&rsaquo;</a>
+    {% endif %}
+  </span>
+</nav>
+
+<h1 class="title">{{ name }}</h1>
+<p class="small muted">
+  {% if name == current %}On the panel now. {% endif %}
+  {% if customised %}Has its own settings.{% else %}Using the defaults.{% endif %}
+</p>
 
 {% for category, message in get_flashed_messages(with_categories=true) %}
   <div class="flash {{ category }}">{{ message }}</div>
@@ -53,60 +85,89 @@
 
 <form method="post" action="{{ url_for('save_edit', name=name) }}" id="editor">
   <div class="layout">
-    <div class="stage" id="stage">
-      <img id="preview" src="{{ url_for('preview', name=name) }}" alt="preview of {{ name }}">
-      <p class="hint">400 &times; 600, six colours.</p>
-    </div>
+    <figure class="stage" style="margin:0">
+      <!-- Both images are stacked; holding "Original" just reveals the one
+           underneath, so the comparison lands in exactly the same place. -->
+      <div class="viewer" id="viewer">
+        <img id="original" class="original"
+             src="{{ url_for('preview', name=name, raw=1) }}" alt="{{ name }} before processing">
+        <img id="preview" class="result" src="{{ url_for('preview', name=name) }}"
+             alt="{{ name }} as the panel will show it">
+      </div>
+      <figcaption>
+        <span id="viewerLabel">400 &times; 600, six inks</span>
+        <span class="spacer" style="flex:1"></span>
+        <button type="button" class="quiet" id="compare"
+                aria-pressed="false">Hold to compare</button>
+      </figcaption>
+    </figure>
 
     <div>
       <fieldset>
+        <legend>Start from</legend>
+        <div class="segmented" id="presets">
+          <button type="button" class="btn" data-preset='{"autocontrast":1,"brightness":1,"saturation":1.4,"contrast":1.1,"sharpen":0.8,"dither":"diffusion"}'>Photo</button>
+          <button type="button" class="btn" data-preset='{"autocontrast":1,"brightness":1.1,"saturation":1.9,"contrast":1.25,"sharpen":1.2,"dither":"diffusion"}'>Vivid</button>
+          <button type="button" class="btn" data-preset='{"autocontrast":1,"brightness":1.05,"saturation":2.2,"contrast":1.4,"sharpen":0,"dither":"none"}'>Poster</button>
+          <button type="button" class="btn" data-preset='{"autocontrast":1,"brightness":1,"saturation":0,"contrast":1.3,"sharpen":1,"dither":"diffusion"}'>Ink</button>
+        </div>
+        <p class="hint">A starting point for the sliders below. Nothing is saved
+          until you press Save.</p>
+      </fieldset>
+
+      <fieldset>
         <legend>Framing</legend>
-        <div class="choices" style="margin-bottom:.6rem">
+        <div class="segmented" style="margin-bottom:.5rem" role="group" aria-label="Rotation">
           {% for value, label in [('', 'Auto'), ('0', '0°'), ('90', '90°'),
                                   ('180', '180°'), ('270', '270°')] %}
             <label><input type="radio" name="rotate" value="{{ value }}"
               {{ 'checked' if (adjust.rotate|string if adjust.rotate is not none else '') == value }}>{{ label }}</label>
           {% endfor %}
         </div>
-        <div class="choices">
+        <div class="segmented" role="group" aria-label="Fit">
           {% for mode in fit_modes %}
             <label><input type="radio" name="fit" value="{{ mode }}"
-              {{ 'checked' if adjust.fit == mode }}>{{ 'Whole photo' if mode == 'contain' else 'Fill the panel' }}</label>
+              {{ 'checked' if adjust.fit == mode }}>{{
+                'Whole photo' if mode == 'contain' else 'Fill the panel' }}</label>
           {% endfor %}
         </div>
-        <p class="hint">&ldquo;Whole photo&rdquo; pads the gaps with white;
-          &ldquo;fill the panel&rdquo; crops to the edges.</p>
+        <p class="hint">Whole photo pads the gaps with white; fill the panel
+          crops to the edges.</p>
 
-        <div class="row">
+        <div class="slider">
           <label for="zoom">Zoom</label>
           <input type="range" id="zoom" name="zoom" min="{{ min_zoom }}"
                  max="{{ max_zoom }}" step="0.05" value="{{ adjust.zoom }}">
           <output for="zoom"></output>
         </div>
-        <div class="row">
+        <div class="slider" data-needs-crop>
           <label for="focus_x">Pan across</label>
           <input type="range" id="focus_x" name="focus_x" min="0" max="1"
                  step="0.02" value="{{ adjust.focus_x }}">
           <output for="focus_x"></output>
         </div>
-        <div class="row">
+        <div class="slider" data-needs-crop>
           <label for="focus_y">Pan down</label>
           <input type="range" id="focus_y" name="focus_y" min="0" max="1"
                  step="0.02" value="{{ adjust.focus_y }}">
           <output for="focus_y"></output>
         </div>
+        <p class="hint" id="panHint" hidden>
+          Nothing to pan: the whole photo already fits. Zoom in, or switch to
+          fill the panel.
+        </p>
       </fieldset>
 
       <fieldset>
         <legend>Colour</legend>
-        <label style="display:block;margin-bottom:.4rem">
+        <label class="check">
           <input type="checkbox" name="autocontrast" value="1"
                  {{ 'checked' if adjust.autocontrast }}>
-          Stretch to full range first
+          Stretch to the full range first
         </label>
         {% for field, label in [('brightness', 'Brightness'), ('saturation', 'Saturation'),
                                 ('contrast', 'Contrast'), ('sharpen', 'Sharpen')] %}
-          <div class="row">
+          <div class="slider">
             <label for="{{ field }}">{{ label }}</label>
             <input type="range" id="{{ field }}" name="{{ field }}" min="0"
                    max="{{ 2.0 if field == 'sharpen' else 2.5 }}" step="0.05"
@@ -114,77 +175,93 @@
             <output for="{{ field }}"></output>
           </div>
         {% endfor %}
-        <p class="hint">Dithering drains colour and softens edges, so the
-          defaults already push saturation and sharpness above neutral.</p>
+        <p class="hint">Dithering drains colour and softens edges, which is why
+          the defaults sit above neutral rather than at 1.00.</p>
       </fieldset>
 
       <fieldset>
         <legend>Dithering</legend>
-        <div class="choices">
+        <div class="segmented" role="group" aria-label="Dithering">
           {% for mode in dither_modes %}
             <label><input type="radio" name="dither" value="{{ mode }}"
               {{ 'checked' if adjust.dither == mode }}>{{
-                {'diffusion': 'Diffusion', 'ordered': 'Ordered', 'none': 'Flat colour'}[mode] }}</label>
+                {'diffusion': 'Diffusion', 'ordered': 'Ordered',
+                 'none': 'Flat colour'}[mode] }}</label>
           {% endfor %}
         </div>
-        <p class="hint"><strong>Diffusion</strong> keeps the most detail and
-          suits photographs. <strong>Ordered</strong> lays down a regular weave
-          — steadier on large flat areas. <strong>Flat colour</strong> does not
-          dither at all: a poster look, good for graphics and text.</p>
+        <p class="hint">
+          <strong>Diffusion</strong> keeps the most detail — the one for
+          photographs. <strong>Ordered</strong> lays a regular weave, steadier
+          across large flat areas. <strong>Flat colour</strong> does not dither
+          at all: a poster look that suits graphics and text.
+        </p>
       </fieldset>
-
-      <fieldset>
-        <legend>Presets</legend>
-        <div class="choices" id="presets">
-          <button type="button" data-preset='{"autocontrast":1,"brightness":1,"saturation":1.4,"contrast":1.1,"sharpen":0.8,"dither":"diffusion"}'>Photo</button>
-          <button type="button" data-preset='{"autocontrast":1,"brightness":1.1,"saturation":1.9,"contrast":1.25,"sharpen":1.2,"dither":"diffusion"}'>Vivid</button>
-          <button type="button" data-preset='{"autocontrast":1,"brightness":1.05,"saturation":2.2,"contrast":1.4,"sharpen":0,"dither":"none"}'>Poster</button>
-          <button type="button" data-preset='{"autocontrast":1,"brightness":1,"saturation":0,"contrast":1.3,"sharpen":1,"dither":"diffusion"}'>Ink</button>
-        </div>
-        <p class="hint">These just move the sliders — nothing is saved until
-          you press Save.</p>
-      </fieldset>
-
-      <div class="actions">
-        <button type="submit" class="primary">Save</button>
-        <button type="submit" name="show" value="1" {{ 'disabled' if busy }}>
-          Save and show it now
-        </button>
-      </div>
     </div>
+  </div>
+
+  <div class="actionbar">
+    <button type="submit" class="primary" id="save">Save</button>
+    <button type="submit" name="show" value="1" id="saveShow"
+            {{ 'disabled' if name == current }}>
+      {{ 'Already on the panel' if name == current else 'Save and show it now' }}
+    </button>
+    <span class="dirty" id="dirty" hidden>Unsaved changes</span>
+    <span class="spacer"></span>
+    <button type="submit" form="resetForm" class="danger"
+            {{ 'disabled' if not customised }}>Reset to defaults</button>
   </div>
 </form>
 
-<form method="post" action="{{ url_for('reset_edit', name=name) }}" style="margin-top:.75rem">
-  <button type="submit">Reset to defaults</button>
-</form>
+<form method="post" action="{{ url_for('reset_edit', name=name) }}" id="resetForm"
+      data-confirm="Reset {{ name }} to the default settings?"></form>
+{% endblock %}
 
+{% block scripts %}
 <script>
-// The preview is just the render endpoint with the current form values as a
-// query string, so the browser never has to know how the panel works.
+// The preview is the render endpoint with the current form values as a query
+// string, so the browser never needs to know how the panel works.
 const form = document.getElementById('editor');
-const image = document.getElementById('preview');
-const stage = document.getElementById('stage');
+const viewer = document.getElementById('viewer');
+const preview = document.getElementById('preview');
+const dirty = document.getElementById('dirty');
+const panHint = document.getElementById('panHint');
+const previewBase = '{{ url_for("preview", name=name) }}';
 let pending = null;
+let saved = null;
+
+function currentValues() {
+  const values = new URLSearchParams(new FormData(form));
+  // An unticked checkbox posts nothing at all; the renderer has to be told
+  // "off" rather than "unchanged".
+  if (!form.autocontrast.checked) values.set('autocontrast', '');
+  values.delete('show');
+  return values;
+}
 
 function showValues() {
   for (const output of document.querySelectorAll('output[for]')) {
     output.textContent = Number(document.getElementById(output.htmlFor).value).toFixed(2);
   }
+  // Panning does nothing when the whole photo already fits inside the panel.
+  const crops = form.fit.value === 'cover' || Number(form.zoom.value) > 1;
+  for (const row of document.querySelectorAll('[data-needs-crop]')) {
+    row.classList.toggle('inactive', !crops);
+    row.querySelector('input').disabled = !crops;
+  }
+  panHint.hidden = crops;
 }
 
 function redraw() {
-  const values = new URLSearchParams(new FormData(form));
-  // An unticked checkbox posts nothing; the renderer needs to be told "off".
-  if (!form.autocontrast.checked) values.set('autocontrast', '');
-  stage.classList.add('working');
-  image.src = '{{ url_for('preview', name=name) }}?' + values.toString();
+  viewer.classList.add('working');
+  preview.src = previewBase + '?' + currentValues().toString();
+  dirty.hidden = currentValues().toString() === saved;
 }
 
-image.addEventListener('load', () => stage.classList.remove('working'));
+preview.addEventListener('load', () => viewer.classList.remove('working'));
+
 form.addEventListener('input', () => {
   showValues();
-  // Debounced: dragging a slider would otherwise queue a render per pixel.
+  // Debounced, or dragging a slider would queue a render per pixel moved.
   clearTimeout(pending);
   pending = setTimeout(redraw, 180);
 });
@@ -202,5 +279,44 @@ for (const button of document.querySelectorAll('#presets button')) {
   });
 }
 
+// Press and hold to see the untouched photo in the same spot.
+const compare = document.getElementById('compare');
+const label = document.getElementById('viewerLabel');
+function comparing(on) {
+  preview.style.visibility = on ? 'hidden' : '';
+  compare.setAttribute('aria-pressed', String(on));
+  label.textContent = on ? 'Original, before processing' : '400 × 600, six inks';
+}
+for (const event of ['mousedown', 'touchstart']) {
+  compare.addEventListener(event, e => { e.preventDefault(); comparing(true); });
+}
+for (const event of ['mouseup', 'mouseleave', 'touchend', 'touchcancel', 'blur']) {
+  compare.addEventListener(event, () => comparing(false));
+}
+compare.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') comparing(true); });
+compare.addEventListener('keyup', () => comparing(false));
+
+for (const reset of document.querySelectorAll('form[data-confirm]')) {
+  reset.addEventListener('submit', event => {
+    if (!confirm(reset.dataset.confirm)) event.preventDefault();
+  });
+}
+
+// Ctrl/Cmd-S saves, as it would in any editor.
+document.addEventListener('keydown', event => {
+  if ((event.metaKey || event.ctrlKey) && event.key === 's') {
+    event.preventDefault();
+    form.requestSubmit(document.getElementById('save'));
+  }
+});
+
+// Leaving with unsaved slider positions is easy to do by accident.
+window.addEventListener('beforeunload', event => {
+  if (!dirty.hidden) event.preventDefault();
+});
+form.addEventListener('submit', () => { dirty.hidden = true; });
+
+saved = currentValues().toString();
 showValues();
 </script>
+{% endblock %}

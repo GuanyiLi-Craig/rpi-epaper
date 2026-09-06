@@ -21,6 +21,8 @@ from flask import (
 from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.utils import secure_filename
 
+from dataclasses import replace
+
 from epaper_slideshow.adjustments import (
     DITHER_MODES,
     FIT_MODES,
@@ -135,6 +137,8 @@ def create_app(slideshow, settings_path: Path) -> Flask:
             shuffle=slideshow.shuffle,
             current=slideshow.current.name if slideshow.current else None,
             busy=slideshow.busy,
+            adjusted=slideshow.adjustments.names(),
+            next_in=slideshow.seconds_remaining,
             folder=folder,
             min_interval=int(MIN_INTERVAL),
             max_interval=int(MAX_INTERVAL),
@@ -225,12 +229,26 @@ def create_app(slideshow, settings_path: Path) -> Flask:
         """The frame as it would be shown, for the editor's live preview.
 
         Query parameters override the saved adjustments without saving them,
-        so dragging a slider redraws without committing anything.
+        so dragging a slider redraws without committing anything. `raw=1`
+        frames the photo the same way but skips the toning and dithering,
+        which is the "before" half of the editor's comparison.
         """
         path = resolve_photo(folder, name)
+        arguments = request.args.to_dict()
+        raw = arguments.pop("raw", None)
         adjust = Adjustments.from_mapping(
-            request.args.to_dict(), base=slideshow.adjustments.get(path.name)
+            arguments, base=slideshow.adjustments.get(path.name)
         )
+        if raw:
+            adjust = replace(
+                adjust,
+                autocontrast=False,
+                brightness=1.0,
+                saturation=1.0,
+                contrast=1.0,
+                sharpen=0.0,
+                dither="source",  # not a real mode: leaves the pixels alone
+            )
         return as_png(
             render(path, slideshow.panel.width, slideshow.panel.height, adjust)
         )
@@ -238,11 +256,21 @@ def create_app(slideshow, settings_path: Path) -> Flask:
     @app.get("/edit/<name>")
     def edit(name: str):
         path = resolve_photo(folder, name)
+        # Neighbours in the same order the grid showed, so you can work along a
+        # folder without going back to the index between every photo.
+        names = [image.name for image in list_images(folder)]
+        position = names.index(path.name) if path.name in names else 0
         return render_template(
             "edit.html",
             name=path.name,
             adjust=slideshow.adjustments.get(path.name),
             defaults=Adjustments(),
+            customised=path.name in slideshow.adjustments.names(),
+            previous=names[position - 1] if len(names) > 1 else None,
+            following=names[(position + 1) % len(names)] if len(names) > 1 else None,
+            position=position + 1,
+            total=len(names),
+            current=slideshow.current.name if slideshow.current else None,
             fit_modes=FIT_MODES,
             dither_modes=DITHER_MODES,
             min_zoom=MIN_ZOOM,
@@ -277,13 +305,16 @@ def create_app(slideshow, settings_path: Path) -> Flask:
 
     @app.get("/api/status")
     def status():
+        remaining = slideshow.seconds_remaining
         return jsonify(
             interval=slideshow.interval,
             shuffle=slideshow.shuffle,
             current=slideshow.current.name if slideshow.current else None,
             busy=slideshow.busy,
             revision=slideshow.revision,
+            next_in=round(remaining) if remaining is not None else None,
             photos=[path.name for path in list_images(folder)],
+            adjusted=sorted(slideshow.adjustments.names()),
         )
 
     @app.errorhandler(413)

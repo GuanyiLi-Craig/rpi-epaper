@@ -1,127 +1,221 @@
-<!doctype html>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>e-Paper slideshow</title>
+{% extends "base.html" %}
+
+{% block head %}
 <style>
-  :root { color-scheme: light dark; --line: #8883; }
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; padding: 1.5rem;
-         max-width: 52rem; }
-  h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
-  .sub { opacity: .7; margin: 0 0 1.5rem; }
-  section { border: 1px solid var(--line); border-radius: 8px; padding: 1rem;
-            margin-bottom: 1.25rem; }
-  h2 { font-size: 1rem; margin: 0 0 .75rem; }
-  label { display: inline-block; margin-right: 1rem; }
-  input[type=number] { width: 7rem; }
-  button { font: inherit; padding: .4rem .9rem; border-radius: 6px;
-           border: 1px solid var(--line); background: #8881; cursor: pointer; }
-  button:disabled, input:disabled { opacity: .45; cursor: not-allowed; }
-  .grid { display: grid; gap: .75rem;
-          grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
-  figure { margin: 0; text-align: center; }
-  figure img { width: 100%; aspect-ratio: 2/3; object-fit: contain;
-               background: #8881; border-radius: 4px; }
-  figure.current img { outline: 2px solid #3b82f6; }
-  figcaption { font-size: .8rem; word-break: break-all; opacity: .8;
-               margin: .25rem 0; }
-  figure .actions { display: flex; gap: .25rem; justify-content: center; }
-  figure button, figure .button { padding: .25rem .5rem; font-size: .8rem; }
-  .button { display: inline-block; border: 1px solid var(--line);
-            border-radius: 6px; background: #8881; text-decoration: none;
-            color: inherit; }
-  .flash { padding: .5rem .75rem; border-radius: 6px; margin-bottom: .75rem; }
-  .flash.ok { background: #16a34a22; } .flash.error { background: #dc262622; }
-  #busy { background: #f59e0b22; padding: .5rem .75rem; border-radius: 6px;
-          margin-bottom: .75rem; }
-  .empty { opacity: .7; }
+  /* Status strip: what the panel is doing, right at the top. */
+  .status { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .9rem;
+            background: var(--surface); border: 1px solid var(--line);
+            border-radius: var(--radius-lg); padding: .7rem .9rem;
+            margin-bottom: 1rem; box-shadow: var(--shadow); }
+  .status .dot { width: .5rem; height: .5rem; border-radius: 50%;
+                 background: var(--accent); flex: none; }
+  .status.is-busy { background: var(--warn-soft); }
+  .status.is-busy .dot { background: #d97706; }
+  .status .now { font-weight: 600; }
+  .status .spacer { flex: 1 1 auto; }
+  /* Flex items refuse to shrink below their content by default, which is what
+     pushes a narrow phone into sideways scrolling. */
+  .status > * { min-width: 0; }
+  .status #statusText { overflow-wrap: anywhere; }
+
+  /* Drop zone */
+  .drop { display: block; border: 1.5px dashed var(--line-strong);
+          border-radius: var(--radius);
+          padding: 1.1rem; text-align: center; color: var(--muted);
+          transition: background .12s, border-color .12s; }
+  .drop.over { border-color: var(--accent); background: var(--accent-soft);
+               color: var(--text); }
+  .drop input[type=file] { display: inline-block; max-width: 100%;
+                           margin: .6rem 0 0; font-size: .85rem; }
+
+  /* Timing */
+  .timing { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; }
+  .timing > * { min-width: 0; }
+  .timing .field { display: flex; align-items: center; gap: .4rem; }
+  .timing input[type=number] { width: 5.5rem; }
+
+  /* Photo grid. Fixed column count per card, so nothing can spill out. */
+  .grid { display: grid; gap: .9rem;
+          grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .card { min-width: 0; }
+  .card-thumb { display: block; position: relative; border-radius: var(--radius);
+                overflow: hidden; border: 1px solid var(--line);
+                background: var(--sunken); }
+  .card-thumb img { display: block; width: 100%; aspect-ratio: 2/3;
+                    object-fit: contain; }
+  .card.is-current .card-thumb { border-color: var(--accent);
+                                 box-shadow: 0 0 0 2px var(--accent); }
+  .badges { position: absolute; inset: auto .3rem .3rem .3rem;
+            display: flex; flex-wrap: wrap; gap: .25rem; }
+  .badge { font-size: .68rem; font-weight: 600; letter-spacing: .02em;
+           padding: .1rem .4rem; border-radius: 999px; background: var(--accent);
+           color: #fff; }
+  .badge.quiet { background: #0009; color: #fff; }
+  .card-name { font-size: .8rem; margin: .35rem 0 .3rem; overflow: hidden;
+               text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  /* Three equal columns: buttons can never be wider than the card. */
+  .card-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: .25rem; }
+  .card-actions > * { min-width: 0; display: block; }
+  .card-actions button, .card-actions .btn { width: 100%; padding: .3rem .2rem;
+                                             font-size: .78rem; }
+
+  .empty { text-align: center; padding: 2rem 1rem; color: var(--muted); }
 </style>
+{% endblock %}
 
-<h1>e-Paper slideshow</h1>
-<p class="sub">Waveshare 4inch e-Paper (E) &mdash; 400&times;600, six colours.</p>
+{% block body %}
+<header class="masthead">
+  <h1>e-Paper slideshow</h1>
+  <span class="where">Waveshare 4inch (E) &middot; 400&times;600 &middot; six colours</span>
+</header>
 
-<!-- A six-colour refresh takes about 20 seconds; the controls stay disabled
-     until it finishes so nothing is queued on top of it. -->
-<div id="busy" {{ '' if busy else 'hidden' }}>
-  Refreshing the panel&hellip; this takes about 20 seconds.
+<!-- A six-colour refresh takes about 20 seconds; every control that would
+     queue another one stays disabled until it finishes. -->
+<div class="status {{ 'is-busy' if busy }}" id="status" aria-live="polite">
+  <span class="dot"></span>
+  <span id="statusText">
+    {% if busy %}
+      Refreshing the panel&hellip;
+    {% elif current %}
+      Showing <span class="now">{{ current }}</span>
+    {% else %}
+      Nothing on the panel yet
+    {% endif %}
+  </span>
+  <span class="spacer"></span>
+  <span class="small muted" id="countdown"
+        {% if next_in is none %}hidden{% endif %}
+        data-seconds="{{ next_in|round|int if next_in is not none else '' }}"></span>
+  <form method="post" action="{{ url_for('next_photo') }}" data-refreshes>
+    <button type="submit" class="quiet" {{ 'disabled' if busy or not photos }}>Next photo</button>
+  </form>
 </div>
 
 {% for category, message in get_flashed_messages(with_categories=true) %}
   <div class="flash {{ category }}">{{ message }}</div>
 {% endfor %}
 
-<section>
+<section class="panel">
   <h2>Add photos</h2>
-  <form method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data">
-    <input type="file" name="photos" multiple accept="image/*" required>
-    <button type="submit">Upload</button>
-  </form>
-</section>
-
-<section>
-  <h2>Timing</h2>
-  <form method="post" action="{{ url_for('update_settings') }}" data-refreshes>
-    <label>Seconds per photo
-      <input type="number" name="interval" value="{{ interval }}"
-             min="{{ min_interval }}" max="{{ max_interval }}" step="10"
-             required {{ 'disabled' if busy }}>
+  <form method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data"
+        id="uploadForm">
+    <label class="drop" id="drop">
+      <strong>Drop photos here</strong>, or choose files below.
+      <span class="small" style="display:block">
+        JPEG, PNG, BMP, GIF or WebP. They are resized and tuned for the panel on the way in.
+      </span>
+      <input type="file" name="photos" id="fileInput" multiple accept="image/*" required>
     </label>
-    <label><input type="checkbox" name="shuffle" {{ 'checked' if shuffle }}
-                  {{ 'disabled' if busy }}> Shuffle</label>
-    <button type="submit" {{ 'disabled' if busy }}>Save</button>
-  </form>
-  <p class="sub" style="margin:.75rem 0 0">
-    A refresh takes about 20 seconds and wears the panel, so the minimum is
-    {{ min_interval }}s. Now showing:
-    <strong id="current">{{ current or 'nothing yet' }}</strong>.
-  </p>
-  <form method="post" action="{{ url_for('next_photo') }}" style="margin-top:.5rem"
-        data-refreshes>
-    <button type="submit" {{ 'disabled' if busy }}>Show next photo now</button>
+    <div style="margin-top:.7rem; display:flex; gap:.5rem; align-items:center">
+      <button type="submit" class="primary" id="uploadButton">Upload</button>
+      <span class="small muted" id="uploadHint"></span>
+    </div>
   </form>
 </section>
 
-<section>
-  <h2>Photos ({{ photos|length }})</h2>
+<section class="panel">
+  <h2>Timing</h2>
+  <form method="post" action="{{ url_for('update_settings') }}" class="timing" data-refreshes>
+    <div class="segmented" id="intervalPresets">
+      {% for seconds, label in [(60, '1 min'), (300, '5 min'), (600, '10 min'),
+                                (1800, '30 min'), (3600, '1 hour')] %}
+        <label><input type="radio" name="preset" value="{{ seconds }}"
+          {{ 'checked' if interval == seconds }}>{{ label }}</label>
+      {% endfor %}
+    </div>
+    <div class="field">
+      <label for="interval" class="small muted">or</label>
+      <input type="number" id="interval" name="interval" value="{{ interval }}"
+             min="{{ min_interval }}" max="{{ max_interval }}" step="10" required
+             {{ 'disabled' if busy }}>
+      <span class="small muted">seconds</span>
+    </div>
+    <label class="field small">
+      <input type="checkbox" name="shuffle" {{ 'checked' if shuffle }}
+             {{ 'disabled' if busy }}> Shuffle
+    </label>
+    <button type="submit" class="primary" {{ 'disabled' if busy }}>Save</button>
+  </form>
+  <p class="small muted" style="margin:.7rem 0 0">
+    Each refresh takes about 20 seconds and wears the panel, so the shortest
+    interval is {{ min_interval }} seconds.
+  </p>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Photos &middot; {{ photos|length }}</h2>
+  </div>
+
   {% if photos %}
     <div class="grid">
       {% for name in photos %}
-        <figure {% if name == current %}class="current"{% endif %}>
-          <img src="{{ url_for('thumbnail', name=name) }}" alt="{{ name }}" loading="lazy">
-          <figcaption>{{ name }}</figcaption>
-          <div class="actions">
+        <article class="card {{ 'is-current' if name == current }}">
+          <a class="card-thumb" href="{{ url_for('edit', name=name) }}"
+             title="Adjust {{ name }}">
+            <img src="{{ url_for('thumbnail', name=name) }}" alt="{{ name }}" loading="lazy">
+            <span class="badges">
+              {% if name == current %}<span class="badge">On screen</span>{% endif %}
+              {% if name in adjusted %}<span class="badge quiet">Adjusted</span>{% endif %}
+            </span>
+          </a>
+          <div class="card-name" title="{{ name }}">{{ name }}</div>
+          <div class="card-actions">
             <form method="post" action="{{ url_for('display', name=name) }}" data-refreshes>
-              <button type="submit" {{ 'disabled' if busy or name == current }}>
-                {{ 'On screen' if name == current else 'Show now' }}
-              </button>
+              <button type="submit" class="quiet"
+                      {{ 'disabled' if busy or name == current }}>Show</button>
             </form>
-            <a class="button" href="{{ url_for('edit', name=name) }}">Adjust</a>
-            <form method="post" action="{{ url_for('delete', name=name) }}">
-              <button type="submit" {{ 'disabled' if busy }}>Delete</button>
+            <a class="btn quiet" href="{{ url_for('edit', name=name) }}">Adjust</a>
+            <form method="post" action="{{ url_for('delete', name=name) }}"
+                  data-confirm="Delete {{ name }}? This cannot be undone.">
+              <button type="submit" class="quiet danger" {{ 'disabled' if busy }}>Delete</button>
             </form>
           </div>
-        </figure>
+        </article>
       {% endfor %}
     </div>
   {% else %}
-    <p class="empty">Nothing in {{ folder }} yet. Upload something above.</p>
+    <p class="empty">
+      No photos yet.<br>
+      <span class="small">Drop some above, or copy them into <code>{{ folder }}</code>.</span>
+    </p>
   {% endif %}
 </section>
+{% endblock %}
 
+{% block scripts %}
 <script>
-// Without this the page still works - every control is a plain form post - but
-// you would not see the panel go busy until you reloaded.
-const controls = () => document.querySelectorAll('button, input');
-const banner = document.getElementById('busy');
+// Everything below is an enhancement: with JavaScript off every control here is
+// still a plain form post, you just have to reload to see the panel catch up.
+const statusStrip = document.getElementById('status');
+const statusText = document.getElementById('statusText');
+const countdown = document.getElementById('countdown');
 
+const controls = () => document.querySelectorAll('button, input, .btn');
 function setBusy(busy) {
-  banner.hidden = !busy;
-  controls().forEach(el => { el.disabled = busy; });
+  statusStrip.classList.toggle('is-busy', busy);
+  if (busy) statusText.textContent = 'Refreshing the panel…';
+  controls().forEach(el => {
+    if (el.classList.contains('btn')) el.setAttribute('aria-disabled', busy);
+    else el.disabled = busy;
+  });
 }
 
-async function status() {
-  const response = await fetch('/api/status');
-  return response.json();
+function tickCountdown() {
+  let left = Number(countdown.dataset.seconds);
+  if (!countdown.dataset.seconds || Number.isNaN(left) || left < 0) {
+    countdown.hidden = true;
+    return;
+  }
+  const minutes = Math.floor(left / 60), seconds = Math.floor(left % 60);
+  countdown.textContent = 'next in ' + minutes + ':' + String(seconds).padStart(2, '0');
+  countdown.hidden = false;
+  countdown.dataset.seconds = Math.max(0, left - 1);
 }
+setInterval(tickCountdown, 1000);
+tickCountdown();
+
+const status = () => fetch('{{ url_for("status") }}').then(r => r.json());
 
 // Poll until the refresh this action triggered has finished, then redraw.
 async function waitForRefresh(startedAt) {
@@ -144,7 +238,60 @@ for (const form of document.querySelectorAll('form[data-refreshes]')) {
   });
 }
 
+// Deleting a photo is not undoable, so ask first.
+for (const form of document.querySelectorAll('form[data-confirm]')) {
+  form.addEventListener('submit', event => {
+    if (!confirm(form.dataset.confirm)) event.preventDefault();
+  });
+}
+
+// The interval presets are a shortcut for typing into the seconds box; only
+// the box is submitted, so the two are kept in step.
+const interval = document.getElementById('interval');
+for (const preset of document.querySelectorAll('#intervalPresets input')) {
+  preset.addEventListener('change', () => { interval.value = preset.value; });
+}
+interval.addEventListener('input', () => {
+  for (const preset of document.querySelectorAll('#intervalPresets input')) {
+    preset.checked = preset.value === interval.value;
+  }
+});
+
+// Drag and drop, and a note of what is about to be sent.
+const drop = document.getElementById('drop');
+const fileInput = document.getElementById('fileInput');
+const uploadHint = document.getElementById('uploadHint');
+const uploadForm = document.getElementById('uploadForm');
+const uploadButton = document.getElementById('uploadButton');
+
+const describe = files => files.length
+  ? files.length + (files.length === 1 ? ' photo ready' : ' photos ready')
+  : '';
+
+for (const name of ['dragenter', 'dragover']) {
+  drop.addEventListener(name, event => { event.preventDefault(); drop.classList.add('over'); });
+}
+for (const name of ['dragleave', 'drop']) {
+  drop.addEventListener(name, () => drop.classList.remove('over'));
+}
+drop.addEventListener('drop', event => {
+  event.preventDefault();
+  fileInput.files = event.dataTransfer.files;
+  uploadHint.textContent = describe(fileInput.files);
+});
+fileInput.addEventListener('change', () => {
+  uploadHint.textContent = describe(fileInput.files);
+});
+uploadForm.addEventListener('submit', () => {
+  // Resizing a phone photo takes a moment; say so rather than looking hung.
+  uploadButton.disabled = true;
+  uploadHint.textContent = 'Uploading and converting…';
+});
+
 // A refresh already running when the page loaded, or one started from another
 // browser, still has to clear before the controls come back.
-if (!banner.hidden) status().then(state => waitForRefresh(state.revision - 1));
+if (statusStrip.classList.contains('is-busy')) {
+  status().then(state => waitForRefresh(state.revision - 1));
+}
 </script>
+{% endblock %}

@@ -32,6 +32,23 @@ def panel() -> FakePanel:
     return FakePanel()
 
 
+def make_photo(size):
+    """Something with the colour range and detail of an actual photograph.
+
+    Flat colours are already panel colours, so they hide framing and tone
+    effects entirely - useless for testing either.
+    """
+    width, height = size
+    return Image.merge(
+        "RGB",
+        [
+            Image.linear_gradient("L").resize(size),
+            Image.radial_gradient("L").resize(size),
+            Image.linear_gradient("L").rotate(90, expand=True).resize(size),
+        ],
+    )
+
+
 @pytest.fixture
 def photos(tmp_path):
     """A folder with a portrait, a landscape and a non-image file."""
@@ -41,3 +58,10 @@ def photos(tmp_path):
     Image.new("RGB", (1200, 800), "blue").save(folder / "b_landscape.jpg")
     (folder / "notes.txt").write_text("not an image")
     return folder
+
+
+@pytest.fixture
+def photograph(photos):
+    """A real-looking photo added to the `photos` folder, and its name."""
+    make_photo((1200, 800)).save(photos / "c_photo.jpg", quality=95)
+    return "c_photo.jpg"

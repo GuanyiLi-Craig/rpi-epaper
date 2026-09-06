@@ -214,22 +214,24 @@ note below.
 
 The page lets you
 
-- upload photos (several at once); each is converted to a panel-ready 400x600
-  PNG on the way in,
-- see six-colour previews of what is queued, with the photo currently on the
-  panel outlined, and delete any of them,
+- see at a glance what is on the panel and **how long until the next photo**,
+- upload photos by dropping them on the page, several at once,
+- browse six-colour previews of the queue, with the photo currently on the
+  panel outlined and badged, and the ones you have tuned marked *Adjusted*,
 - **show any photo right now**, jumping the queue — the normal order picks up
   again afterwards,
 - **adjust any photo** — crop, zoom, rotate, retone, choose its dithering —
   against a live preview of what the panel will actually do,
-- change the seconds each photo is held for, and turn shuffle on or off,
-- jump to the next photo without waiting out the interval.
+- set the interval from presets (1 / 5 / 10 / 30 min, 1 hour) or type a number
+  of seconds, and turn shuffle on or off.
 
-Because a refresh takes most of a minute, the controls grey out while one is
-running and come back when the panel has settled — so you cannot stack three
-photos onto a panel that is still drawing the first. The page polls
-`/api/status` for that; with JavaScript off every control is still a plain form
-post, you just have to reload to see the state change.
+Because a refresh takes about 20 seconds, every control that would queue
+another one greys out while one is running and comes back when the panel has
+settled — you cannot stack three photos onto a panel still drawing the first.
+The page polls `/api/status` for that. Deleting asks first, since it cannot be
+undone. With JavaScript off every control is still a plain form post; you just
+have to reload to see the state change, and you lose the countdown, the
+drag-and-drop and the live preview.
 
 The slideshow runs in a background thread of the same process, so a change
 made in the browser takes effect immediately: an interval change or a "show
@@ -238,10 +240,17 @@ picked up when it eventually expires.
 
 #### Adjusting a photo
 
-**Adjust** on any thumbnail opens an editor. The preview beside the controls is
-the real thing — the same `render()` the panel gets, dithered to the same six
-inks — so you are choosing against what will actually hang on the wall rather
-than against a screen approximation. Nothing is saved until you press Save.
+Clicking a thumbnail (or **Adjust**) opens an editor. The preview beside the
+controls is the real thing — the same `render()` the panel gets, dithered to
+the same six inks — so you are choosing against what will actually hang on the
+wall rather than against a screen approximation. **Hold to compare** reveals
+the untouched photo in the same spot, which is the quickest way to see whether
+a setting is helping.
+
+Nothing is saved until you press Save; the bar carrying Save, *Save and show
+it now* and *Reset* stays pinned to the bottom of the window, warns when you
+have unsaved changes, and takes Ctrl/Cmd-S. The `‹ ›` pager walks the folder
+so you can work through a batch without going back to the grid.
 
 | Control | What it does |
 | --- | --- |
@@ -257,6 +266,9 @@ than against a screen approximation. Nothing is saved until you press Save.
 Four presets move the sliders in one go: **Photo** (the defaults), **Vivid**,
 **Poster** and **Ink** (monochrome). **Reset to defaults** forgets a photo's
 settings entirely.
+
+The pan sliders grey themselves out when the whole photo already fits, since
+there is then nothing to pan.
 
 Settings are per photo, kept in `.adjustments.json` beside the images, so they
 travel with the folder and are forgotten when a photo is deleted. Anything out
@@ -304,10 +316,12 @@ into an empty folder wakes it straight away rather than making you wait the
 interval out.
 
 `GET /api/status` returns the current photo, the interval, the shuffle flag,
-whether the panel is mid-refresh, and a revision counter that ticks once per
-refresh, if you would rather drive it from something else.
+whether the panel is mid-refresh, seconds until the next photo, which photos
+have their own settings, and a revision counter that ticks once per refresh —
+if you would rather drive it from something else.
 `GET /preview/<name>` renders a frame with any adjustment passed as a query
-parameter, without saving it — handy for trying settings from the command line.
+parameter, without saving it; add `raw=1` to get the same framing without the
+toning or dithering. Handy for trying settings from the command line.
 
 The `photos/` folder here ships with Waveshare's three sample images. They are
 already 400x600 and already reduced to exactly the six inks, which makes them a
@@ -358,7 +372,10 @@ waveshare-4inch-epaper-e6/
 │   │   ├── settings.py         interval/shuffle, persisted as JSON
 │   │   ├── slideshow.py        the loop
 │   │   ├── web.py              the Flask app
-│   │   └── templates/          the photo grid and the editor
+│   │   └── templates/
+│   │       ├── base.html       shared styling, light and dark
+│   │       ├── index.html      status, upload, timing, the photo grid
+│   │       └── edit.html       the per-photo editor
 │   └── waveshare_epd/          vendored Waveshare driver
 └── tests/
 ```

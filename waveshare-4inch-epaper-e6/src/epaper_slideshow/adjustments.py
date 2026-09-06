@@ -17,6 +17,9 @@ logger = logging.getLogger(__name__)
 
 FIT_MODES = ("contain", "cover")
 DITHER_MODES = ("diffusion", "ordered", "none")
+# Not offered in the UI: the editor uses it to render the untouched photo
+# as the "before" half of its comparison.
+SOURCE_MODE = "source"
 ROTATIONS = (0, 90, 180, 270)
 
 MIN_ZOOM, MAX_ZOOM = 1.0, 4.0
@@ -81,7 +84,9 @@ class Adjustments:
             saturation=_clamp(self.saturation, MIN_ENHANCE, MAX_ENHANCE),
             contrast=_clamp(self.contrast, MIN_ENHANCE, MAX_ENHANCE),
             sharpen=_clamp(self.sharpen, 0.0, MAX_SHARPEN),
-            dither=self.dither if self.dither in DITHER_MODES else "diffusion",
+            dither=self.dither
+            if self.dither in DITHER_MODES or self.dither == SOURCE_MODE
+            else "diffusion",
         )
 
     @classmethod
@@ -151,6 +156,10 @@ class AdjustmentStore:
     def set(self, name: str, adjustments: Adjustments) -> None:
         self._entries[name] = adjustments.sanitised().as_dict()
         self._write()
+
+    def names(self) -> set:
+        """Which photos have settings of their own rather than the defaults."""
+        return set(self._entries)
 
     def discard(self, name: str) -> None:
         """Forget `name`, so a deleted photo does not leave settings behind."""
