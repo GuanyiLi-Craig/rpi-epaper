@@ -6,5 +6,7 @@ dist/
 # Interval/shuffle chosen in the web UI
 slideshow-settings.json
 # Your own photos; the folder itself is kept by photos/README.txt
-photos/*
+!photos/01.bmp
+!photos/02.bmp
+!photos/03.bmp
 !photos/README.txt
