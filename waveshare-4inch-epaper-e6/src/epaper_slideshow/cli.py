@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import socket
 import threading
 from pathlib import Path
 
@@ -129,6 +130,20 @@ def build_web_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def lan_address() -> str:
+    """This machine's address on the local network, for the startup log.
+
+    Nothing is sent: connecting a UDP socket only asks the routing table which
+    interface would be used to reach the outside world.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("192.0.2.1", 9))  # TEST-NET-1, never actually routed
+            return probe.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
+
+
 def web_main(argv: list[str] | None = None) -> int:
     args = build_web_parser().parse_args(argv)
     logging.basicConfig(
@@ -166,7 +181,19 @@ def web_main(argv: list[str] | None = None) -> int:
     from epaper_slideshow.web import create_app
 
     app = create_app(slideshow, settings_path)
-    logger.info("Web UI on http://%s:%s", args.host, args.port)
+    if args.host in ("0.0.0.0", "::"):
+        # Listening everywhere, so print an address someone can actually type
+        # into a phone on the same network rather than 0.0.0.0.
+        logger.info(
+            "Web UI on http://%s:%s (or http://%s.local:%s)",
+            lan_address(),
+            args.port,
+            # Bare hostname: some systems already report it as "name.local".
+            socket.gethostname().split(".")[0],
+            args.port,
+        )
+    else:
+        logger.info("Web UI on http://%s:%s", args.host, args.port)
     try:
         app.run(host=args.host, port=args.port, threaded=True)
     except KeyboardInterrupt:

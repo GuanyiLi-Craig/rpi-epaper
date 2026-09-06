@@ -1,0 +1,206 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ name }} — e-Paper slideshow</title>
+<style>
+  :root { color-scheme: light dark; --line: #8883; }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; padding: 1.5rem;
+         max-width: 60rem; }
+  h1 { font-size: 1.2rem; margin: 0 0 .25rem; word-break: break-all; }
+  a { color: inherit; }
+  .sub { opacity: .7; margin: 0 0 1.25rem; }
+  .layout { display: grid; gap: 1.5rem; grid-template-columns: 400px 1fr;
+            align-items: start; }
+  @media (max-width: 780px) { .layout { grid-template-columns: 1fr; } }
+  .stage { position: sticky; top: 1.5rem; }
+  .stage img { width: 100%; max-width: 400px; aspect-ratio: 2/3;
+               background: #8881; border: 1px solid var(--line);
+               border-radius: 4px; image-rendering: pixelated; }
+  .stage.working img { opacity: .5; }
+  fieldset { border: 1px solid var(--line); border-radius: 8px;
+             padding: .75rem 1rem 1rem; margin: 0 0 1rem; }
+  legend { font-size: .85rem; text-transform: uppercase; letter-spacing: .05em;
+           opacity: .7; }
+  .row { display: grid; grid-template-columns: 7.5rem 1fr 3rem; gap: .5rem;
+         align-items: center; margin: .4rem 0; }
+  .row output { font-variant-numeric: tabular-nums; text-align: right;
+                opacity: .8; font-size: .85rem; }
+  input[type=range] { width: 100%; }
+  .choices { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .choices label { border: 1px solid var(--line); border-radius: 6px;
+                   padding: .25rem .6rem; cursor: pointer; font-size: .9rem; }
+  .choices input { position: absolute; opacity: 0; pointer-events: none; }
+  .choices label:has(input:checked) { background: #3b82f633;
+                                      border-color: #3b82f6; }
+  button { font: inherit; padding: .45rem 1rem; border-radius: 6px;
+           border: 1px solid var(--line); background: #8881; cursor: pointer; }
+  button.primary { background: #3b82f633; border-color: #3b82f6; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+  .flash { padding: .5rem .75rem; border-radius: 6px; margin-bottom: .75rem; }
+  .flash.ok { background: #16a34a22; } .flash.error { background: #dc262622; }
+  .hint { font-size: .85rem; opacity: .7; margin: .5rem 0 0; }
+</style>
+
+<p class="sub" style="margin-bottom:.5rem"><a href="{{ url_for('index') }}">&larr; All photos</a></p>
+<h1>{{ name }}</h1>
+<p class="sub">The preview is dithered to the panel's six inks, so it shows what
+  the display will actually do with this photo.</p>
+
+{% for category, message in get_flashed_messages(with_categories=true) %}
+  <div class="flash {{ category }}">{{ message }}</div>
+{% endfor %}
+
+<form method="post" action="{{ url_for('save_edit', name=name) }}" id="editor">
+  <div class="layout">
+    <div class="stage" id="stage">
+      <img id="preview" src="{{ url_for('preview', name=name) }}" alt="preview of {{ name }}">
+      <p class="hint">400 &times; 600, six colours.</p>
+    </div>
+
+    <div>
+      <fieldset>
+        <legend>Framing</legend>
+        <div class="choices" style="margin-bottom:.6rem">
+          {% for value, label in [('', 'Auto'), ('0', '0°'), ('90', '90°'),
+                                  ('180', '180°'), ('270', '270°')] %}
+            <label><input type="radio" name="rotate" value="{{ value }}"
+              {{ 'checked' if (adjust.rotate|string if adjust.rotate is not none else '') == value }}>{{ label }}</label>
+          {% endfor %}
+        </div>
+        <div class="choices">
+          {% for mode in fit_modes %}
+            <label><input type="radio" name="fit" value="{{ mode }}"
+              {{ 'checked' if adjust.fit == mode }}>{{ 'Whole photo' if mode == 'contain' else 'Fill the panel' }}</label>
+          {% endfor %}
+        </div>
+        <p class="hint">&ldquo;Whole photo&rdquo; pads the gaps with white;
+          &ldquo;fill the panel&rdquo; crops to the edges.</p>
+
+        <div class="row">
+          <label for="zoom">Zoom</label>
+          <input type="range" id="zoom" name="zoom" min="{{ min_zoom }}"
+                 max="{{ max_zoom }}" step="0.05" value="{{ adjust.zoom }}">
+          <output for="zoom"></output>
+        </div>
+        <div class="row">
+          <label for="focus_x">Pan across</label>
+          <input type="range" id="focus_x" name="focus_x" min="0" max="1"
+                 step="0.02" value="{{ adjust.focus_x }}">
+          <output for="focus_x"></output>
+        </div>
+        <div class="row">
+          <label for="focus_y">Pan down</label>
+          <input type="range" id="focus_y" name="focus_y" min="0" max="1"
+                 step="0.02" value="{{ adjust.focus_y }}">
+          <output for="focus_y"></output>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Colour</legend>
+        <label style="display:block;margin-bottom:.4rem">
+          <input type="checkbox" name="autocontrast" value="1"
+                 {{ 'checked' if adjust.autocontrast }}>
+          Stretch to full range first
+        </label>
+        {% for field, label in [('brightness', 'Brightness'), ('saturation', 'Saturation'),
+                                ('contrast', 'Contrast'), ('sharpen', 'Sharpen')] %}
+          <div class="row">
+            <label for="{{ field }}">{{ label }}</label>
+            <input type="range" id="{{ field }}" name="{{ field }}" min="0"
+                   max="{{ 2.0 if field == 'sharpen' else 2.5 }}" step="0.05"
+                   value="{{ adjust[field] }}">
+            <output for="{{ field }}"></output>
+          </div>
+        {% endfor %}
+        <p class="hint">Dithering drains colour and softens edges, so the
+          defaults already push saturation and sharpness above neutral.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Dithering</legend>
+        <div class="choices">
+          {% for mode in dither_modes %}
+            <label><input type="radio" name="dither" value="{{ mode }}"
+              {{ 'checked' if adjust.dither == mode }}>{{
+                {'diffusion': 'Diffusion', 'ordered': 'Ordered', 'none': 'Flat colour'}[mode] }}</label>
+          {% endfor %}
+        </div>
+        <p class="hint"><strong>Diffusion</strong> keeps the most detail and
+          suits photographs. <strong>Ordered</strong> lays down a regular weave
+          — steadier on large flat areas. <strong>Flat colour</strong> does not
+          dither at all: a poster look, good for graphics and text.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Presets</legend>
+        <div class="choices" id="presets">
+          <button type="button" data-preset='{"autocontrast":1,"brightness":1,"saturation":1.4,"contrast":1.1,"sharpen":0.8,"dither":"diffusion"}'>Photo</button>
+          <button type="button" data-preset='{"autocontrast":1,"brightness":1.1,"saturation":1.9,"contrast":1.25,"sharpen":1.2,"dither":"diffusion"}'>Vivid</button>
+          <button type="button" data-preset='{"autocontrast":1,"brightness":1.05,"saturation":2.2,"contrast":1.4,"sharpen":0,"dither":"none"}'>Poster</button>
+          <button type="button" data-preset='{"autocontrast":1,"brightness":1,"saturation":0,"contrast":1.3,"sharpen":1,"dither":"diffusion"}'>Ink</button>
+        </div>
+        <p class="hint">These just move the sliders — nothing is saved until
+          you press Save.</p>
+      </fieldset>
+
+      <div class="actions">
+        <button type="submit" class="primary">Save</button>
+        <button type="submit" name="show" value="1" {{ 'disabled' if busy }}>
+          Save and show it now
+        </button>
+      </div>
+    </div>
+  </div>
+</form>
+
+<form method="post" action="{{ url_for('reset_edit', name=name) }}" style="margin-top:.75rem">
+  <button type="submit">Reset to defaults</button>
+</form>
+
+<script>
+// The preview is just the render endpoint with the current form values as a
+// query string, so the browser never has to know how the panel works.
+const form = document.getElementById('editor');
+const image = document.getElementById('preview');
+const stage = document.getElementById('stage');
+let pending = null;
+
+function showValues() {
+  for (const output of document.querySelectorAll('output[for]')) {
+    output.textContent = Number(document.getElementById(output.htmlFor).value).toFixed(2);
+  }
+}
+
+function redraw() {
+  const values = new URLSearchParams(new FormData(form));
+  // An unticked checkbox posts nothing; the renderer needs to be told "off".
+  if (!form.autocontrast.checked) values.set('autocontrast', '');
+  stage.classList.add('working');
+  image.src = '{{ url_for('preview', name=name) }}?' + values.toString();
+}
+
+image.addEventListener('load', () => stage.classList.remove('working'));
+form.addEventListener('input', () => {
+  showValues();
+  // Debounced: dragging a slider would otherwise queue a render per pixel.
+  clearTimeout(pending);
+  pending = setTimeout(redraw, 180);
+});
+
+for (const button of document.querySelectorAll('#presets button')) {
+  button.addEventListener('click', () => {
+    for (const [field, value] of Object.entries(JSON.parse(button.dataset.preset))) {
+      const input = form.elements[field];
+      if (input instanceof RadioNodeList) input.value = value;
+      else if (input.type === 'checkbox') input.checked = Boolean(value);
+      else input.value = value;
+    }
+    showValues();
+    redraw();
+  });
+}
+
+showValues();
+</script>

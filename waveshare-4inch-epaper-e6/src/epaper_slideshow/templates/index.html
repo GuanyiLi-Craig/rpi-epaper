@@ -25,7 +25,10 @@
   figcaption { font-size: .8rem; word-break: break-all; opacity: .8;
                margin: .25rem 0; }
   figure .actions { display: flex; gap: .25rem; justify-content: center; }
-  figure button { padding: .25rem .5rem; font-size: .8rem; }
+  figure button, figure .button { padding: .25rem .5rem; font-size: .8rem; }
+  .button { display: inline-block; border: 1px solid var(--line);
+            border-radius: 6px; background: #8881; text-decoration: none;
+            color: inherit; }
   .flash { padding: .5rem .75rem; border-radius: 6px; margin-bottom: .75rem; }
   .flash.ok { background: #16a34a22; } .flash.error { background: #dc262622; }
   #busy { background: #f59e0b22; padding: .5rem .75rem; border-radius: 6px;
@@ -36,10 +39,10 @@
 <h1>e-Paper slideshow</h1>
 <p class="sub">Waveshare 4inch e-Paper (E) &mdash; 400&times;600, six colours.</p>
 
-<!-- A six-colour refresh takes most of a minute; the controls stay disabled
+<!-- A six-colour refresh takes about 20 seconds; the controls stay disabled
      until it finishes so nothing is queued on top of it. -->
 <div id="busy" {{ '' if busy else 'hidden' }}>
-  Refreshing the panel&hellip; this takes about half a minute.
+  Refreshing the panel&hellip; this takes about 20 seconds.
 </div>
 
 {% for category, message in get_flashed_messages(with_categories=true) %}
@@ -67,7 +70,7 @@
     <button type="submit" {{ 'disabled' if busy }}>Save</button>
   </form>
   <p class="sub" style="margin:.75rem 0 0">
-    A refresh takes about half a minute and wears the panel, so the minimum is
+    A refresh takes about 20 seconds and wears the panel, so the minimum is
     {{ min_interval }}s. Now showing:
     <strong id="current">{{ current or 'nothing yet' }}</strong>.
   </p>
@@ -91,6 +94,7 @@
                 {{ 'On screen' if name == current else 'Show now' }}
               </button>
             </form>
+            <a class="button" href="{{ url_for('edit', name=name) }}">Adjust</a>
             <form method="post" action="{{ url_for('delete', name=name) }}">
               <button type="submit" {{ 'disabled' if busy }}>Delete</button>
             </form>

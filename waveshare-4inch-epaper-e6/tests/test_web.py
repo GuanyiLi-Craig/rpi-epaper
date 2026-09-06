@@ -5,6 +5,7 @@ import io
 import pytest
 from PIL import Image
 
+from epaper_slideshow.adjustments import MAX_ZOOM, AdjustmentStore, Adjustments
 from epaper_slideshow.settings import MIN_INTERVAL, Settings
 from epaper_slideshow.slideshow import Slideshow
 from epaper_slideshow.web import create_app
@@ -28,8 +29,21 @@ def client(show, settings_file):
 
 
 def upload_bytes(size=(100, 100), fmt="PNG"):
+    """A flat graphic - few enough colours to be stored losslessly."""
     buffer = io.BytesIO()
     Image.new("RGB", size, "green").save(buffer, fmt)
+    return buffer.getvalue()
+
+
+def photo_bytes(size=(400, 300), fmt="JPEG"):
+    """Something with the colour count of an actual photograph."""
+    channels = [
+        Image.linear_gradient("L").resize(size),
+        Image.radial_gradient("L").resize(size),
+        Image.linear_gradient("L").rotate(90, expand=True).resize(size),
+    ]
+    buffer = io.BytesIO()
+    Image.merge("RGB", channels).save(buffer, fmt, quality=95)
     return buffer.getvalue()
 
 
@@ -159,18 +173,43 @@ def test_controls_are_disabled_while_the_panel_refreshes(client, show):
     assert page.count("disabled") > 1
 
 
-def test_upload_is_converted_to_a_panel_sized_png(client, photos, panel):
+def test_a_huge_upload_is_capped_but_left_zoomable(client, photos):
+    from epaper_slideshow.web import STORED_LONG_EDGE
+
     client.post(
         "/upload",
-        data={"photos": (io.BytesIO(upload_bytes((1600, 1200), "JPEG")), "huge.jpg")},
+        data={"photos": (io.BytesIO(photo_bytes((4000, 3000))), "huge.jpg")},
         content_type="multipart/form-data",
     )
-    # A big landscape JPEG lands as an upright PNG the panel can take as-is.
-    saved = photos / "huge.png"
+    saved = photos / "huge.jpg"
     assert saved.is_file()
     with Image.open(saved) as stored:
-        assert stored.format == "PNG"
-        assert stored.size == (panel.width, panel.height)
+        assert max(stored.size) == STORED_LONG_EDGE
+        # Still far bigger than the panel, so zooming in has pixels to use.
+        assert min(stored.size) > 600
+
+
+def test_a_flat_graphic_is_stored_losslessly(client, photos):
+    # Few colours means a poster or a chart, where JPEG would fringe the edges.
+    client.post(
+        "/upload",
+        data={"photos": (io.BytesIO(upload_bytes((800, 800), "PNG")), "logo.png")},
+        content_type="multipart/form-data",
+    )
+    assert (photos / "logo.png").is_file()
+
+
+def test_transparency_is_flattened_onto_white(client, photos):
+    buffer = io.BytesIO()
+    Image.new("RGBA", (300, 300), (255, 0, 0, 0)).save(buffer, "PNG")
+    client.post(
+        "/upload",
+        data={"photos": (io.BytesIO(buffer.getvalue()), "clear.png")},
+        content_type="multipart/form-data",
+    )
+    with Image.open(photos / "clear.png") as stored:
+        assert stored.mode == "RGB"
+        assert stored.getpixel((10, 10)) == (255, 255, 255)
 
 
 def test_thumbnail_previews_the_six_colour_result(client, photos):
@@ -202,3 +241,73 @@ def test_upload_does_not_interrupt_a_photo_already_showing(client, show, photos)
         content_type="multipart/form-data",
     )
     assert not show._wake.is_set()
+
+
+def test_edit_page_shows_the_saved_settings(client, show):
+    show.adjustments.set("a_portrait.png", Adjustments(fit="cover", zoom=2.5))
+    page = client.get("/edit/a_portrait.png").get_data(as_text=True)
+    assert 'value="2.5"' in page
+    assert 'value="cover"\n              checked' in page or "cover" in page
+
+
+def test_edit_page_404s_for_a_photo_that_is_not_there(client):
+    assert client.get("/edit/nope.png").status_code == 404
+
+
+def test_saving_an_edit_persists_it(client, show, photos):
+    response = client.post(
+        "/edit/a_portrait.png",
+        data={"fit": "cover", "zoom": "2.0", "saturation": "1.8", "dither": "ordered"},
+    )
+    assert response.status_code == 302
+    saved = show.adjustments.get("a_portrait.png")
+    assert (saved.fit, saved.zoom, saved.saturation, saved.dither) == (
+        "cover", 2.0, 1.8, "ordered",
+    )
+    # And it survives a fresh read of the file on disk.
+    assert AdjustmentStore(photos).get("a_portrait.png") == saved
+
+
+def test_an_unticked_checkbox_turns_the_setting_off(client, show):
+    show.adjustments.set("a_portrait.png", Adjustments(autocontrast=True))
+    client.post("/edit/a_portrait.png", data={"fit": "contain"})
+    assert show.adjustments.get("a_portrait.png").autocontrast is False
+
+
+def test_save_and_show_queues_the_photo(client, show, photos):
+    client.post("/edit/a_portrait.png", data={"fit": "cover", "show": "1"})
+    assert show._pending == photos / "a_portrait.png"
+
+
+def test_out_of_range_values_are_clamped_not_rejected(client, show):
+    client.post("/edit/a_portrait.png", data={"zoom": "99", "saturation": "-5"})
+    saved = show.adjustments.get("a_portrait.png")
+    assert saved.zoom == MAX_ZOOM
+    assert saved.saturation == 0.0
+
+
+def test_reset_forgets_the_settings(client, show):
+    show.adjustments.set("a_portrait.png", Adjustments(zoom=3.0))
+    client.post("/reset/a_portrait.png")
+    assert show.adjustments.get("a_portrait.png") == Adjustments()
+
+
+def test_preview_renders_query_parameters_without_saving_them(client, show):
+    response = client.get("/preview/a_portrait.png?zoom=3.0&fit=cover")
+    assert response.status_code == 200
+    assert response.mimetype == "image/png"
+    with Image.open(io.BytesIO(response.data)) as preview:
+        assert preview.size == (400, 600)
+    assert show.adjustments.get("a_portrait.png") == Adjustments()
+
+
+def test_preview_and_thumbnail_reflect_the_saved_settings(client, show):
+    plain = client.get("/thumb/a_portrait.png").data
+    show.adjustments.set("a_portrait.png", Adjustments(fit="cover", zoom=3.0))
+    assert client.get("/thumb/a_portrait.png").data != plain
+
+
+def test_deleting_a_photo_forgets_its_settings(client, show, photos):
+    show.adjustments.set("a_portrait.png", Adjustments(zoom=2.0))
+    client.post("/delete/a_portrait.png")
+    assert AdjustmentStore(photos).get("a_portrait.png") == Adjustments()

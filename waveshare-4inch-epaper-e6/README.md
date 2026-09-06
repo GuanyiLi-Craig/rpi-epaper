@@ -9,51 +9,75 @@ Hardware: <https://www.waveshare.com/4inch-e-paper-hat-plus-e.htm?sku=27367>
 
 ## The panel
 
+An **E Ink Spectra 6 (E6)** module: microcapsules holding four pigment
+particles, using red, yellow and blue as its primaries rather than the RGB of
+an emissive screen.
+
 | | |
 | --- | --- |
-| Resolution | 400 x 600, portrait |
+| Resolution | 600 x 400 (the driver addresses it as 400 x 600, portrait) |
+| Density | 200 ppi |
 | Colours | six — black, white, red, yellow, blue, green |
 | Interface | SPI, 3.3 V |
-| Full refresh | tens of seconds, visibly flickering through the colours |
+| Full refresh | about 19 s, under 70 mW, visibly flickering through the colours |
+| Viewing angle | over 170° |
 | Idle power | none — the image stays on screen with the panel unpowered |
 
-Two consequences run through the whole design. Because a refresh takes most of
-a minute and wears the panel, the slideshow holds each photo for minutes rather
-than seconds, refuses intervals under a minute, and the web UI disables its
-controls while a refresh is running. And because the image survives without
+Two consequences run through the whole design. Because a refresh takes about
+20 seconds and wears the panel, the slideshow holds each photo for minutes
+rather than seconds, refuses intervals under a minute, and the web UI disables
+its controls while a refresh is running. And because the image survives without
 power, the driver is put into deep sleep between refreshes instead of being
 left awake.
 
+Note the panel is natively landscape and the framebuffer is portrait: Waveshare
+ship their own samples as 400 x 600 files holding sideways artwork. Whichever
+way you mount it, the per-photo `rotate` setting sorts it out.
+
 ### Making photos look good on six inks
 
-Six colours is not many, and everything else is Floyd-Steinberg dithered out of
-them. Pictures with large flat areas and strong colour fare much better than
-busy, low-contrast ones, and a washed-out photo dithers into a grey smudge.
+Six colours is not many, and everything else has to be dithered out of them.
+Bold, high-contrast pictures fare much better than busy low-contrast ones — a
+washed-out photo dithers into a grey smudge. The panel's palette entries are
+also fully saturated primaries while its actual inks are muted, and a
+reflective display reads darker than the screen a photo was graded on, so
+sending an untouched photo wastes most of what the panel can do.
 
-So every photo is put through `prepare_for_panel` before the driver sees it
-(`images.py`):
+Every frame therefore goes through one pipeline, `render()` in
+[images.py](src/epaper_slideshow/images.py):
 
-1. **Orient and fit** — EXIF rotation applied, landscape shots turned a quarter
-   turn so they fill the portrait screen, scaled to fit 400x600, centred, and
-   padded with white.
-2. **Pre-compensate** — autocontrast to use the full range, then a saturation
-   boost (1.4x) and a small contrast boost (1.1x). Dithering flattens midtones
-   and drains colour; this pushes the photo apart first so it comes back
-   looking normal. The three constants at the top of `images.py` are the knobs
-   if your photos want a different hand.
-3. **Dither** — the driver quantizes against the six-colour palette on the way
-   to the panel.
+1. **Orient** — EXIF rotation applied, then the photo turned a quarter turn if
+   that is what fills the panel (or by whatever fixed angle you have chosen).
+2. **Frame** — scaled to fit inside the panel or to fill it, multiplied by the
+   zoom, then cropped or white-padded around the focus point.
+3. **Tone** — autocontrast to open the range up, then brightness, saturation
+   and contrast, and finally an unsharp mask, because error diffusion smears
+   fine detail and edges that were crisp beforehand survive it far better.
+4. **Dither** — reduced to the six inks by diffusion, an ordered matrix, or not
+   at all.
 
-Photos uploaded through the web UI are converted **at upload time** and stored
-as 400x600 PNGs: whatever you send — a 12-megapixel JPEG straight off a phone,
-a stray BMP — lands as the one thing the panel can use. That keeps the Pi from
-rescaling megabytes on every refresh and the SD card from filling with
-originals. Thumbnails in the browser are rendered through the same dithering
-the panel uses, so the grid is a preview of the wall rather than of your
-camera roll.
+Dithering is done here rather than left to the driver, which lets us pick the
+method: the driver quantizes against the same palette on the way to the panel,
+which is a no-op on an image already made of palette colours, so it passes our
+frame through untouched. (There is a test pinning that down.)
 
-Photos copied in over `scp` are converted the same way, just at display time
-rather than on arrival.
+The defaults — saturation 1.4x, contrast 1.1x, a light sharpen — are what a
+photograph generally wants, but no single setting suits everything, which is
+what the editor below is for.
+
+#### Where the pixels live
+
+Photos uploaded through the web UI are **not** flattened to a panel frame on
+arrival, because cropping and zooming later need more detail than the panel
+shows. What upload does settle is the awkward part: EXIF rotation applied,
+transparency flattened onto white, and the long edge capped at 1600 px — well
+above the panel's 600 so zoom still has real pixels, well below a phone photo
+so the SD card survives. An upload with few enough colours to be a graphic is
+kept as PNG; anything busier is a photograph and becomes a JPEG.
+
+Photos copied in over `scp` are treated exactly the same, just at display time.
+Thumbnails in the browser are the real frame, shrunk — so the grid previews the
+wall rather than your camera roll.
 
 ### Wiring
 
@@ -122,12 +146,73 @@ uv run epd-slideshow --dir ../RaspberryPi_JetsonNano/python/pic --interval 10 --
 
 ### `epd-web` — slideshow plus a web UI
 
+On the Pi:
+
 ```bash
 uv run epd-web
 ```
 
-Then open `http://<pi-address>:8080/` from anything on the same network. The
-page lets you
+It stays in the foreground — Ctrl-C stops it — and logs the address to open,
+something like:
+
+```
+INFO Web UI on http://192.168.1.42:8080 (or http://raspberrypi.local:8080)
+```
+
+(To have it come up on its own at boot instead, install the systemd unit — see
+[Start at boot](#start-at-boot).)
+
+#### Opening it from your phone or laptop
+
+`epd-web` listens on `0.0.0.0:8080` by default, meaning every network
+interface, so anything on the same Wi-Fi or LAN can reach it. Use either
+address from the startup log above; if the Pi is running under systemd and you
+have not got that log to hand, ask it directly:
+
+```bash
+hostname -I | awk '{print $1}'     # e.g. 192.168.1.42
+hostname                           # e.g. raspberrypi
+```
+
+Then, from another device on the same network, open **one** of:
+
+```
+http://192.168.1.42:8080/          # the address hostname -I printed
+http://raspberrypi.local:8080/     # if your network does mDNS/Bonjour
+```
+
+The `.local` name works out of the box from macOS and iOS, and from most Linux
+and recent Windows machines; Raspberry Pi OS runs the Avahi daemon that
+publishes it. If it does not resolve, use the numeric address.
+
+A few things to check if the page does not load:
+
+- **Same network.** Phones on a guest Wi-Fi, or on 5 GHz while the Pi is on a
+  separate 2.4 GHz SSID, are often isolated from each other. Some routers also
+  have an "AP isolation" or "client isolation" setting that blocks this
+  outright.
+- **The server is actually up.** `curl -s localhost:8080/api/status` on the Pi
+  should return JSON. Under systemd, `journalctl -u epd-web -f` — which also
+  replays the startup line with both addresses.
+- **The port is not blocked.** Raspberry Pi OS ships with no firewall enabled,
+  but if you added `ufw`: `sudo ufw allow 8080/tcp`.
+- **A fixed address helps.** DHCP may hand the Pi a different IP after a
+  reboot. Reserve one for its MAC in your router, or use the `.local` name.
+
+Give the Pi's address to `--host` only if you want to restrict it; the useful
+narrower choice is `--host 127.0.0.1`, which makes the UI reachable only from
+the Pi itself, so you would tunnel in over SSH:
+
+```bash
+ssh -L 8080:localhost:8080 pi@raspberrypi.local   # then browse localhost:8080
+```
+
+Don't forward port 8080 through your router to the internet — see the security
+note below.
+
+#### What the page does
+
+The page lets you
 
 - upload photos (several at once); each is converted to a panel-ready 400x600
   PNG on the way in,
@@ -135,6 +220,8 @@ page lets you
   panel outlined, and delete any of them,
 - **show any photo right now**, jumping the queue — the normal order picks up
   again afterwards,
+- **adjust any photo** — crop, zoom, rotate, retone, choose its dithering —
+  against a live preview of what the panel will actually do,
 - change the seconds each photo is held for, and turn shuffle on or off,
 - jump to the next photo without waiting out the interval.
 
@@ -148,6 +235,33 @@ The slideshow runs in a background thread of the same process, so a change
 made in the browser takes effect immediately: an interval change or a "show
 next photo" cuts the wait that is already running short, rather than being
 picked up when it eventually expires.
+
+#### Adjusting a photo
+
+**Adjust** on any thumbnail opens an editor. The preview beside the controls is
+the real thing — the same `render()` the panel gets, dithered to the same six
+inks — so you are choosing against what will actually hang on the wall rather
+than against a screen approximation. Nothing is saved until you press Save.
+
+| Control | What it does |
+| --- | --- |
+| Rotate | `Auto` turns landscape photos a quarter turn; or pin it to 0/90/180/270 |
+| Whole photo / Fill the panel | pad the gaps with white, or crop to the edges |
+| Zoom | crops further in, up to 4x |
+| Pan across / down | which part survives the crop |
+| Stretch to full range | autocontrast — usually worth leaving on |
+| Brightness, Saturation, Contrast | the tone controls; saturation earns its keep most |
+| Sharpen | unsharp mask before dithering; recovers detail diffusion would smear |
+| Dithering | **Diffusion** keeps the most detail and suits photographs. **Ordered** lays down a regular weave, steadier on large flat areas. **Flat colour** does not dither at all — a poster look, good for graphics and text |
+
+Four presets move the sliders in one go: **Photo** (the defaults), **Vivid**,
+**Poster** and **Ink** (monochrome). **Reset to defaults** forgets a photo's
+settings entirely.
+
+Settings are per photo, kept in `.adjustments.json` beside the images, so they
+travel with the folder and are forgotten when a photo is deleted. Anything out
+of range in that file is clamped rather than rejected — one bad value can never
+stop a photo being shown.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -192,6 +306,12 @@ interval out.
 `GET /api/status` returns the current photo, the interval, the shuffle flag,
 whether the panel is mid-refresh, and a revision counter that ticks once per
 refresh, if you would rather drive it from something else.
+`GET /preview/<name>` renders a frame with any adjustment passed as a query
+parameter, without saving it — handy for trying settings from the command line.
+
+The `photos/` folder here ships with Waveshare's three sample images. They are
+already 400x600 and already reduced to exactly the six inks, which makes them a
+useful check: the pipeline leaves them pixel-for-pixel unchanged.
 
 ## Start at boot
 
@@ -205,6 +325,11 @@ journalctl -u epd-web -f
 ```
 
 Edit `User=` and the paths in the unit if the repo is not in `/home/pi`.
+
+With `epd-web.service` running, the UI is up from boot on port 8080 —
+`journalctl -u epd-web` prints the address, and
+[Opening it from your phone or laptop](#opening-it-from-your-phone-or-laptop)
+covers reaching it. Change the port by editing `ExecStart` in the unit.
 
 ## Development
 
@@ -227,12 +352,13 @@ waveshare-4inch-epaper-e6/
 ├── src/
 │   ├── epaper_slideshow/
 │   │   ├── cli.py              argument parsing, both entry points
-│   │   ├── images.py           discovery, fitting and tuning photos for six inks
+│   │   ├── adjustments.py      per-photo framing/colour settings and their store
+│   │   ├── images.py           the render pipeline: orient, frame, tone, dither
 │   │   ├── panel.py            wrapper around the driver, plus a file preview
 │   │   ├── settings.py         interval/shuffle, persisted as JSON
 │   │   ├── slideshow.py        the loop
 │   │   ├── web.py              the Flask app
-│   │   └── templates/          the one page it serves
+│   │   └── templates/          the photo grid and the editor
 │   └── waveshare_epd/          vendored Waveshare driver
 └── tests/
 ```

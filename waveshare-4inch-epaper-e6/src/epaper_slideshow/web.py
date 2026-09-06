@@ -18,23 +18,34 @@ from flask import (
     send_file,
     url_for,
 )
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.utils import secure_filename
 
-from epaper_slideshow.images import (
-    IMAGE_EXTENSIONS,
-    list_images,
-    prepare_for_panel,
-    quantize_to_panel,
+from epaper_slideshow.adjustments import (
+    DITHER_MODES,
+    FIT_MODES,
+    MAX_ZOOM,
+    MIN_ZOOM,
+    Adjustments,
 )
+from epaper_slideshow.images import IMAGE_EXTENSIONS, WHITE, list_images, render
 from epaper_slideshow.settings import MAX_INTERVAL, MIN_INTERVAL, Settings, clamp_interval
 
 logger = logging.getLogger(__name__)
 
-# Enough for a phone photo; the panel is 400x600, so anything larger is only
-# going to be thrown away by the scaler anyway.
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 THUMBNAIL_SIZE = (240, 360)
+
+# Uploads are kept at this size on the long edge. Well above the panel's 600,
+# so zooming in still has real pixels to work with, and well below a phone
+# photo, so a full SD card is not the price of a slideshow.
+STORED_LONG_EDGE = 1600
+
+# An upload with few enough colours is a graphic - a poster, a chart, a screen
+# grab - where JPEG would fringe the flat edges; anything busier is a
+# photograph, where JPEG is far smaller and the dithering hides the artefacts.
+GRAPHIC_COLOUR_LIMIT = 256
+JPEG_QUALITY = 90
 
 
 def unique_path(folder: Path, filename: str) -> Path:
@@ -48,17 +59,18 @@ def unique_path(folder: Path, filename: str) -> Path:
     return candidate
 
 
-def save_upload(storage, folder: Path, width: int, height: int) -> Path:
-    """Convert one uploaded file for the panel and save it, returning the path.
+def save_upload(storage, folder: Path) -> Path:
+    """Normalise one uploaded file into `folder`, returning where it landed.
 
-    Whatever comes off the wire - a 12-megapixel landscape JPEG, a stray BMP -
-    is turned into the one thing the panel can use: an upright `width` x
-    `height` PNG, tuned for six-colour dithering. Storing it that way means the
-    Pi is not rescaling megabytes every ten minutes, the SD card is not filling
-    up with originals, and what the browser lists is what the panel will show.
+    Not converted all the way to a panel frame: cropping and zooming happen
+    when the frame is rendered, so the stored copy has to keep more detail than
+    the panel shows. What it does do is settle the awkward parts once - EXIF
+    rotation applied, transparency flattened onto white, and the long edge
+    capped - so nothing downstream has to cope with a 12-megapixel HEIC-sized
+    JPEG or an alpha channel.
 
-    Raises ValueError if the upload is not an image we can display - the name
-    alone is not trusted, so the bytes are decoded before anything is kept.
+    Raises ValueError if the upload is not an image we can display; the name is
+    not trusted, so the bytes are decoded before anything is kept.
     """
     filename = secure_filename(storage.filename or "")
     if not filename:
@@ -67,13 +79,23 @@ def save_upload(storage, folder: Path, width: int, height: int) -> Path:
         raise ValueError(f"unsupported type (want {', '.join(IMAGE_EXTENSIONS)})")
 
     try:
-        frame = prepare_for_panel(Image.open(io.BytesIO(storage.read())), width, height)
+        with Image.open(io.BytesIO(storage.read())) as opened:
+            image = ImageOps.exif_transpose(opened)
+            if image.mode in ("RGBA", "LA", "P"):
+                image = image.convert("RGBA")
+                flat = Image.new("RGB", image.size, WHITE)
+                flat.paste(image, mask=image.split()[-1])
+                image = flat
+            else:
+                image = image.convert("RGB")
+            image.thumbnail((STORED_LONG_EDGE, STORED_LONG_EDGE), Image.LANCZOS)
     except (UnidentifiedImageError, OSError, ValueError) as error:
         raise ValueError(f"not a readable image: {error}") from error
 
-    # PNG, so the conversion is lossless and the panel-ready pixels stay put.
-    destination = unique_path(folder, Path(filename).stem + ".png")
-    frame.save(destination, "PNG")
+    lossless = image.getcolors(GRAPHIC_COLOUR_LIMIT) is not None
+    suffix, fmt = (".png", "PNG") if lossless else (".jpg", "JPEG")
+    destination = unique_path(folder, Path(filename).stem + suffix)
+    image.save(destination, fmt, quality=JPEG_QUALITY)
     return destination
 
 
@@ -128,9 +150,7 @@ def create_app(slideshow, settings_path: Path) -> Flask:
         saved = 0
         for storage in uploads:
             try:
-                path = save_upload(
-                    storage, folder, slideshow.panel.width, slideshow.panel.height
-                )
+                path = save_upload(storage, folder)
             except ValueError as error:
                 flash(f"{storage.filename}: {error}", "error")
                 continue
@@ -178,26 +198,82 @@ def create_app(slideshow, settings_path: Path) -> Flask:
     def delete(name: str):
         path = resolve_photo(folder, name)
         path.unlink()
+        slideshow.adjustments.discard(path.name)
         logger.info("Deleted %s", path)
         flash(f"Deleted {path.name}.", "ok")
         return redirect(url_for("index"))
 
-    @app.get("/thumb/<name>")
-    def thumbnail(name: str):
-        path = resolve_photo(folder, name)
-        # Dithered down to the panel's six inks first, so the grid is a preview
-        # of the wall rather than of the original photo.
-        image = quantize_to_panel(
-            prepare_for_panel(path, slideshow.panel.width, slideshow.panel.height)
-        )
-        image.thumbnail(THUMBNAIL_SIZE, Image.LANCZOS)
-        # Rendered as PNG so formats browsers dislike (BMP, some WebP) still show.
+    def as_png(image: Image.Image, max_age: int = 0):
+        # PNG so formats browsers dislike (BMP, some WebP) still show, and so
+        # the dither pattern survives the trip intact.
         buffer = io.BytesIO()
         image.save(buffer, "PNG")
         buffer.seek(0)
-        # Uploads are never overwritten - a clashing name gets a suffix - so a
-        # thumbnail can be cached against its filename.
-        return send_file(buffer, mimetype="image/png", max_age=3600)
+        return send_file(buffer, mimetype="image/png", max_age=max_age)
+
+    @app.get("/thumb/<name>")
+    def thumbnail(name: str):
+        path = resolve_photo(folder, name)
+        # The real frame, shrunk - so the grid previews the wall rather than
+        # the original photo.
+        image = slideshow.frame(path)
+        image.thumbnail(THUMBNAIL_SIZE, Image.LANCZOS)
+        return as_png(image)
+
+    @app.get("/preview/<name>")
+    def preview(name: str):
+        """The frame as it would be shown, for the editor's live preview.
+
+        Query parameters override the saved adjustments without saving them,
+        so dragging a slider redraws without committing anything.
+        """
+        path = resolve_photo(folder, name)
+        adjust = Adjustments.from_mapping(
+            request.args.to_dict(), base=slideshow.adjustments.get(path.name)
+        )
+        return as_png(
+            render(path, slideshow.panel.width, slideshow.panel.height, adjust)
+        )
+
+    @app.get("/edit/<name>")
+    def edit(name: str):
+        path = resolve_photo(folder, name)
+        return render_template(
+            "edit.html",
+            name=path.name,
+            adjust=slideshow.adjustments.get(path.name),
+            defaults=Adjustments(),
+            fit_modes=FIT_MODES,
+            dither_modes=DITHER_MODES,
+            min_zoom=MIN_ZOOM,
+            max_zoom=MAX_ZOOM,
+            busy=slideshow.busy,
+        )
+
+    @app.post("/edit/<name>")
+    def save_edit(name: str):
+        path = resolve_photo(folder, name)
+        form = request.form.to_dict()
+        # An unticked checkbox posts nothing at all, so absence means off here
+        # rather than "leave as it was".
+        form.setdefault("autocontrast", "")
+        adjust = Adjustments.from_mapping(form)
+        slideshow.adjustments.set(path.name, adjust)
+        logger.info("Adjusted %s: %s", path.name, adjust)
+
+        if "show" in request.form:
+            slideshow.request(path)
+            flash(f"Saved, and showing {path.name}.", "ok")
+        else:
+            flash(f"Saved settings for {path.name}.", "ok")
+        return redirect(url_for("edit", name=path.name))
+
+    @app.post("/reset/<name>")
+    def reset_edit(name: str):
+        path = resolve_photo(folder, name)
+        slideshow.adjustments.discard(path.name)
+        flash(f"Reset {path.name} to the defaults.", "ok")
+        return redirect(url_for("edit", name=path.name))
 
     @app.get("/api/status")
     def status():

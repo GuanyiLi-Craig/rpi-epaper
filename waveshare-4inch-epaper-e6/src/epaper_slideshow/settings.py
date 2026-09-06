@@ -10,7 +10,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 # Below a minute the panel would spend its life refreshing: a six-colour update
-# takes the best part of half a minute and every one wears the display.
+# takes about 20 seconds and every one wears the display.
 MIN_INTERVAL = 60.0
 MAX_INTERVAL = 24 * 60 * 60.0
 

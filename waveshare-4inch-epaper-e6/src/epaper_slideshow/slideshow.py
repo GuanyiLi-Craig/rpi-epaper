@@ -6,8 +6,13 @@ import logging
 import random
 import threading
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from epaper_slideshow.images import list_images, prepare_for_panel
+from epaper_slideshow.adjustments import AdjustmentStore
+from epaper_slideshow.images import list_images, render
+
+if TYPE_CHECKING:  # only for the annotation; PIL is not needed to import this
+    from PIL import Image
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +30,8 @@ class Slideshow:
     ) -> None:
         self.panel = panel
         self.folder = Path(folder)
+        # Shared with the web UI, which edits the entries this reads.
+        self.adjustments = AdjustmentStore(self.folder)
         self.interval = interval
         self.shuffle = shuffle
         self.current: Path | None = None
@@ -61,11 +68,20 @@ class Slideshow:
         pending, self._pending = self._pending, None
         return pending
 
+    def frame(self, path: Path) -> "Image.Image":
+        """The finished panel image for `path`, with its own adjustments."""
+        return render(
+            path,
+            self.panel.width,
+            self.panel.height,
+            self.adjustments.get(Path(path).name),
+        )
+
     def show(self, path: Path) -> None:
         logger.info("Displaying %s", path)
         self.busy = True
         try:
-            self.panel.show(prepare_for_panel(path, self.panel.width, self.panel.height))
+            self.panel.show(self.frame(path))
             self.current = path
         finally:
             self.busy = False
