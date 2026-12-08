@@ -70,6 +70,12 @@ class Pyb:
         self.write(b"\r\x01")
         self.read_until(b"raw REPL; CTRL-B to exit\r\n>", 3)
 
+    def soft_reset(self):
+        # Ctrl-D on an empty raw-REPL line restarts MicroPython (without running main.py), so modules imported by an
+        # earlier run are dropped and a file just written with `put` is really the one that gets imported.
+        self.write(b"\x04")
+        self.read_until(b"raw REPL; CTRL-B to exit\r\n>", 5)
+
     def exec(self, code, timeout=10):
         if isinstance(code, str):
             code = code.encode()
@@ -106,6 +112,8 @@ if __name__ == "__main__":
     cmd = sys.argv[1]
     p = Pyb()
     p.enter_raw()
+    if cmd in ("exec", "run"):
+        p.soft_reset()
     try:
         if cmd == "exec":
             o, e = p.exec(sys.argv[2], timeout=float(sys.argv[3]) if len(sys.argv) > 3 else 10)

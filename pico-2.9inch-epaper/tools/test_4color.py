@@ -5,7 +5,7 @@
 import time
 from epd2in9g import EPD, WIDTH, HEIGHT, BLACK, WHITE, YELLOW, RED
 epd = EPD(bs=14)
-t = time.ticks_ms(); epd.init(); print("init+power on", time.ticks_diff(time.ticks_ms(), t), "ms")
+t = time.ticks_ms(); epd.init(); print("init", time.ticks_diff(time.ticks_ms(), t), "ms")
 epd.fill(WHITE)
 epd.rect(0, 0, WIDTH, 24, RED, fill=True)
 epd.text("4-colour e-ink", 8, 8, WHITE)
@@ -19,5 +19,5 @@ epd.text("WHITE", 66, y + 16, BLACK)
 for i in range(0, WIDTH, 8):
     epd.rect(i, HEIGHT - 60, 8, 20, (BLACK, YELLOW, RED, WHITE)[(i // 8) % 4], fill=True)
 epd.text("Hello, Pico!", 16, HEIGHT - 28, RED)
-t = time.ticks_ms(); epd.show(); print("refresh", time.ticks_diff(time.ticks_ms(), t), "ms")
+t = time.ticks_ms(); epd.show(); print("power on + refresh + power off", time.ticks_diff(time.ticks_ms(), t), "ms")
 epd.sleep()
