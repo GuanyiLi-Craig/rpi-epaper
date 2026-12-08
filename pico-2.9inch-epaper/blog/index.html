@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Giving Claude eyes: webcam hardware testing</title>
+<style>
+  body { max-width: 700px; margin: 0 auto; padding: 32px 16px 80px; background: #fff; color: #242424;
+         font: 19px/1.65 Charter, Georgia, serif; }
+  h1, h2, h3 { font-family: "Helvetica Neue", Arial, sans-serif; line-height: 1.25; }
+  h1 { font-size: 36px; margin: 0 0 8px; }
+  h2 { font-size: 25px; margin: 48px 0 8px; }
+  .sub { color: #6b6b6b; font-size: 21px; margin-top: 0; }
+  figure { margin: 28px 0; }
+  img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+  figcaption { text-align: center; color: #6b6b6b; font: 14px/1.5 "Helvetica Neue", Arial, sans-serif; margin-top: 8px; }
+  pre { background: #f6f6f6; padding: 16px; overflow-x: auto; font: 14px/1.55 Menlo, Consolas, monospace; }
+  code { font-family: Menlo, Consolas, monospace; font-size: .85em; }
+  blockquote { border-left: 3px solid #242424; margin: 24px 0; padding-left: 20px; font-style: italic; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<article>
+
+<h1>I gave Claude a webcam so it could debug my hardware</h1>
+<p class="sub">A Raspberry Pi Pico W, a small e-paper screen, a basic USB webcam, and a test loop that can see its own results.</p>
+
+<figure>
+  <img src="images/01-setup.jpg" alt="Pico W on a breadboard, blue e-paper driver board and e-paper panel showing a butterfly">
+  <figcaption>The whole test bench, photographed by the webcam Claude uses.</figcaption>
+</figure>
+
+<p>Coding agents are good at software because they can run the code and read what happens. Hardware breaks that loop.
+A script can print <code>refresh done</code> while the screen is blank, mirrored or showing the wrong colours, and only a
+person looking at the desk would know.</p>
+
+<p>So I pointed a webcam at the desk and asked Claude Code to debug from what it saw:</p>
+
+<blockquote>I want you to use it to do the code debug based on the image you see from the camera.</blockquote>
+
+<p>The loop is simple:</p>
+
+<pre>Claude edits code
+  -> uploads it to the Pico over USB
+  -> the Pico redraws the e-paper screen
+  -> the webcam takes a photo
+  -> Claude reads the photo, compares it with what the code should draw
+  -> repeat</pre>
+
+<h2>What you need</h2>
+<ul>
+  <li>A Raspberry Pi Pico W running MicroPython</li>
+  <li>A 2.9" four-colour (black/white/yellow/red) e-paper panel, 128 &times; 296</li>
+  <li>A 24-pin e-paper driver board (mine is a blue one labelled 墨水屏驱动板 v1.4)</li>
+  <li>A USB webcam (a Logitech C270)</li>
+  <li>A Mac with Claude Code. The camera tool here is written for macOS.</li>
+</ul>
+
+<h2>Wiring the Pico</h2>
+
+<figure>
+  <img src="images/00-wiring.png" alt="Wiring diagram from Pico W pins 11, 12, 14 to 17, 36 and 38 to the driver board">
+  <figcaption>Six signal wires go to pins 11&ndash;17 (13 is skipped). 3V3 and GND go to pins 36 and 38 on the other side.</figcaption>
+</figure>
+
+<pre>Driver board    Pico GPIO     Physical pin
+GND             GND           38
+3V3             3V3(OUT)      36
+SCK             GP10          14
+SDA             GP11          15
+RST             GP12          16
+DC              GP8           11
+CS1             GP9           12
+BUSY            GP13          17
+CS2             -             not connected</pre>
+
+<p>One warning from experience: the first driver board I tried never passed a single command to the screen, even
+though reset and busy worked. If correct code does nothing, suspect the board before the code.</p>
+
+<h2>Talking to the Pico</h2>
+
+<p>Claude needs to run code on the Pico without me clicking anything. The repo has a small script,
+<code>pyb.py</code>, that speaks MicroPython's raw REPL over USB serial with only the Python standard library:</p>
+
+<pre>python3 tools/pyb.py put pico/epd2in9g.py epd2in9g.py   # copy a file to the Pico
+python3 tools/pyb.py run tools/test_4color.py 150        # run a test, wait up to 150 s</pre>
+
+<h2>Giving Claude a camera</h2>
+
+<p>The first obstacle was macOS. A plain command-line capture tool started by Claude was refused camera access, with no
+permission prompt at all. The fix was to wrap it in a tiny app bundle that declares why it wants the camera. macOS then
+asked once, and I clicked Allow.</p>
+
+<p>My first try used the laptop's built-in camera. It faces the person, not the desk, so the screen stayed just out of
+frame.</p>
+
+<figure>
+  <img src="images/02-laptop-camera.jpg" alt="Pico and driver board seen by the laptop camera, panel out of view">
+  <figcaption>The laptop camera could read the board labels but never saw the screen.</figcaption>
+</figure>
+
+<p>A USB webcam mounted above the desk fixed the view, but not the detail. The panel covered only about 140 &times; 150
+pixels of the picture, too few to read any text on it.</p>
+
+<p>Claude then improved the capture code: use the camera's uncompressed 1280 &times; 960 mode, average several frames to
+remove noise, then crop, straighten and enlarge the panel.</p>
+
+<pre>tools/cam.sh list                      # which cameras are there?
+tools/cam.sh full.png                  # full frame, to find the panel
+tools/cam.sh panel.png --crop 420,378,250,480 --rotate -154 --scale 1.5</pre>
+
+<p>The crop numbers depend on where your camera and panel sit, so take a full frame first. Moving the camera closer
+helped most.</p>
+
+<h2>The real test: a four-colour panel that wouldn't work</h2>
+
+<p>My four-colour panel had been stuck: it accepted commands, but powering it on never finished. I had a partly
+rewritten driver, based on the manufacturer's demo code, that had never been run.</p>
+
+<p>With the vendor's order of steps (load the image, power on, refresh, power off), it worked. A refresh takes about
+35 seconds. Four colour bands appeared, and then the test card showed a problem no log would ever report: it was
+mirrored.</p>
+
+<figure>
+  <img src="images/06-four-colour.jpg" alt="Colour bands, then a mirrored test card, then a correct one">
+  <figcaption>The photos tell the story: colours working, mirrored, fixed.</figcaption>
+</figure>
+
+<p>The fix was to send the rows from bottom to top. Getting there exposed a second bug. Claude changed the driver twice
+and the photos came out <em>identical</em> both times. The code on the Pico had never changed: MicroPython was still
+using the copy of the module it had imported earlier. Adding a soft reset before every run solved it.</p>
+
+<p>This is the part that convinced me. "Upload succeeded" and "refresh took 35 seconds" both looked fine. The photo
+said otherwise.</p>
+
+<h2>Something fun: a butterfly in four colours</h2>
+
+<p>I asked Claude to find an interesting image, convert it to the panel's four colours and show it. It chose a monarch
+butterfly, whose orange, black and white suit this screen.</p>
+
+<figure>
+  <img src="images/07-monarch-source.jpg" alt="Photograph of a monarch butterfly on red flowers">
+  <figcaption>Source photo: Bernard Spragg, CC0, via Wikimedia Commons.</figcaption>
+</figure>
+
+<p>The first conversion drowned the butterfly in speckle from the blurry background. Fading the out-of-focus areas
+toward white and switching to Atkinson dithering cleaned it up.</p>
+
+<figure>
+  <img src="images/08-dithering.jpg" alt="Noisy dithered butterfly next to a clean one">
+  <figcaption>Converter previews, before and after.</figcaption>
+</figure>
+
+<figure>
+  <img src="images/09-monarch-on-panel.jpg" alt="The butterfly on the real e-paper panel">
+  <figcaption>On the real panel, photographed by the webcam.</figcaption>
+</figure>
+
+<h2>What I learned about webcams</h2>
+<ul>
+  <li><strong>Focus beats pixels.</strong> The C270 has a fixed-focus lens. Move it too close and the panel gets bigger
+      but softer. Backing off a little gave my sharpest shot.</li>
+  <li><strong>Check which mode you're using.</strong> The uncompressed mode was clearly sharper than a first, quick
+      capture.</li>
+  <li><strong>Light matters.</strong> In dim, warm light, white e-paper looks beige and red looks brown.</li>
+  <li><strong>A live view helps you aim.</strong> <code>tools/stream.py</code> shows the video with a sharpness meter.</li>
+</ul>
+
+<pre>uv run --no-project --with opencv-python python tools/stream.py</pre>
+
+<h2>Who did what</h2>
+
+<p>Claude wrote the capture tools, ran the tests, read the photos and fixed the driver. I did the physical work: wiring,
+swapping panels, moving the camera and clicking the permission prompts. It works well as a pair, because neither of us
+had to describe to the other what was on the screen.</p>
+
+<p>The same idea should carry over to anything with a visible result: LED matrices, LCDs, motors, indicator lights. If a
+camera can see it, your agent can test it.</p>
+
+<h2>Code</h2>
+<ul>
+  <li><a href="https://github.com/GuanyiLi-Craig/rpi-epaper/tree/pico-2.9in-epaper/pico-2.9inch-epaper">Project folder: drivers, tools and wiring notes</a></li>
+  <li><a href="https://github.com/GuanyiLi-Craig/rpi-epaper/blob/pico-2.9in-epaper/pico-2.9inch-epaper/tools/snap.swift">snap.swift</a> and
+      <a href="https://github.com/GuanyiLi-Craig/rpi-epaper/blob/pico-2.9in-epaper/pico-2.9inch-epaper/tools/cam.sh">cam.sh</a>: webcam capture</li>
+  <li><a href="https://github.com/GuanyiLi-Craig/rpi-epaper/blob/pico-2.9in-epaper/pico-2.9inch-epaper/tools/stream.py">stream.py</a>: live view with a focus meter</li>
+  <li><a href="https://github.com/GuanyiLi-Craig/rpi-epaper/blob/pico-2.9in-epaper/pico-2.9inch-epaper/tools/pyb.py">pyb.py</a>: run code on the Pico over USB</li>
+  <li><a href="https://github.com/GuanyiLi-Craig/rpi-epaper/blob/pico-2.9in-epaper/pico-2.9inch-epaper/pico/epd2in9g.py">epd2in9g.py</a>: the four-colour driver</li>
+</ul>
+
+</article>
+</body>
+</html>

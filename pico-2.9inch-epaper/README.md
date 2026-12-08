@@ -23,7 +23,7 @@ black/white/yellow/red driver, both working on the blue driver board.
 
 | Board pin | Pico GPIO | Pico physical pin |
 |---|---|---|
-| GND | GND | 13 |
+| GND | GND | 38 |
 | 3V3 | 3V3(OUT) | 36 |
 | SCK | GP10 (SPI1 SCK) | 14 |
 | SDA | GP11 (SPI1 TX) | 15 |
@@ -126,6 +126,14 @@ because macOS only asks for camera permission for an app bundle; click Allow on 
 tools/cam.sh list                                          # cameras
 tools/cam.sh /tmp/full.png                                 # full frame, to find the panel
 tools/cam.sh /tmp/panel.png --crop 420,378,250,480 --rotate -154 --scale 1.5
+```
+
+To line the camera up by hand, `tools/stream.py` shows a live view with a focus meter: click the panel to put the
+focus box on it, then turn the lens or move the camera until "sharpness" peaks (`z` enlarges the box, `c` switches
+camera, `s` saves a frame, `q` quits). Run it from a terminal that macOS lets use the camera:
+
+```bash
+uv run --no-project --with opencv-python python tools/stream.py
 ```
 
 `--crop X,Y,W,H` is in pixels of the full frame, `--rotate` turns the crop counter-clockwise about its centre (to
