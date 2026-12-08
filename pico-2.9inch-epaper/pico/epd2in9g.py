@@ -114,7 +114,7 @@ class EPD:
         time.sleep_ms(200)
 
     def load(self, path):
-        """Load a 9472-byte image in framebuf GS2_HMSB order (2 bits per pixel: black 0, white 1, yellow 2, red 3)."""
+        """Load a .bin made by tools/img2epd.py --colors 4 (9472 bytes, framebuf GS2_HMSB order, 2 bits per pixel)."""
         with open(path, "rb") as f:
             f.readinto(self.buf)
 

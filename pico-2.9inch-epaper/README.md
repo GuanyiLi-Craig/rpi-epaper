@@ -10,9 +10,9 @@ black/white/yellow/red driver, both working on the blue driver board.
 | `pico/epd2in9b.py` | Pico | 3-colour driver (SSD1680, also UC8151) |
 | `pico/epd2in9g.py` | Pico | 4-colour driver (DKE DEPG0290RYF61, JD79661 family) |
 | `pico/main.py` | Pico | runs at power-up: draws a demo screen with the 3-colour driver |
-| `images/*.bin` | Pico | pre-converted 3-colour images for `epd.load()` |
+| `images/*.bin` | Pico | pre-converted images for `epd.load()`: 3-colour, and `*_4c.bin` for the 4-colour panel |
 | `tools/pyb.py` | Mac | raw-REPL client: `exec`, `run`, `put`, `get` (no mpremote needed) |
-| `tools/img2epd.py` | Mac | converts any image to a 3-colour `.bin` |
+| `tools/img2epd.py` | Mac | converts any image to a 3- or 4-colour `.bin` |
 | `tools/test_4color.py` | Pico (via `pyb.py run`) | 4-colour test card |
 | `tools/diagnose.py` | Pico (via `pyb.py run`) | checks whether SPI commands reach the panel at all |
 | `tools/cam.sh`, `tools/snap.swift` | Mac | photographs the panel with a webcam: averaged, cropped, straightened, enlarged |
@@ -95,7 +95,19 @@ python3 tools/pyb.py exec "from epd2in9b import EPD; e=EPD(controller='ssd1680')
 ```
 
 `img2epd.py` options: `--landscape` (lay out 296 × 128, view the panel sideways), `--pad` (letterbox instead of crop),
-`--no-dither` (crisp output for flat posters), `--blur` (remove an existing dither pattern).
+`--no-dither` (crisp output for flat posters), `--blur` (remove an existing dither pattern), `--crop X,Y,W,H` (frame
+the subject), `--atkinson` (cleaner, less noisy dithering), `--fade F` (fade an out-of-focus background toward white).
+
+For the 4-colour panel add `--colors 4` and show it with `epd2in9g`. The monarch in `images/monarch_4c.bin` was made
+like this (photo: Bernard Spragg, CC0, Wikimedia Commons file `Monarch Butterfly.(Danaus plexippus) (14256022010).jpg`,
+960 px version):
+
+```bash
+uv run --no-project --with pillow python tools/img2epd.py monarch.jpg images/monarch_4c.bin --colors 4 --landscape \
+    --crop 0,72,960,415 --fade 0.8 --atkinson --preview /tmp/m.png
+python3 tools/pyb.py put images/monarch_4c.bin monarch_4c.bin
+python3 tools/pyb.py exec "from epd2in9g import EPD; e=EPD(); e.init(); e.load('monarch_4c.bin'); e.show(); e.sleep()" 90
+```
 
 4-colour test card and SPI diagnosis:
 
@@ -127,4 +139,5 @@ MJPEG modes. The C270 is fixed-focus with automatic exposure only; about 25–30
 - 3-colour command sequences: Waveshare Pico e-Paper drivers (MIT), github.com/waveshare/Pico_ePaper_Code.
 - 4-colour command sequence: DKE's ESP32 demo for the DEPG0290RYF61 (DEPG0290RYF61CFxX_ESP32).
 - Images: Hokusai, Hiroshige and El Lissitzky works from Wikimedia Commons (public domain);
-  `01`–`03` are converted from `../waveshare-4inch-epaper-e6/photos`.
+  `01`–`03` are converted from `../waveshare-4inch-epaper-e6/photos`; `monarch_4c` from a photo by Bernard Spragg
+  (CC0, Wikimedia Commons).
